@@ -1,0 +1,22 @@
+[project]
+name = "instar-wiki-agent"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Mike Polinowski", email = "mpolinowski@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "langchain-community>=0.4.2",
+    "langchain-core>=1.6.12",
+    "langchain-openai>=1.7.2",
+    "langgraph>=1.2.16",
+]
+
+[project.scripts]
+instar-wiki-agent = "instar_wiki_agent:main"
+
+[build-system]
+requires = ["uv_build>=0.12.6,<0.13.0"]
+build-backend = "uv_build"
