@@ -1,0 +1,23 @@
+Q: How do I configure the INSTAR MQTT broker?
+----------------------------------------------------------------
+  [status]    thinking
+  [status]    search
+  [status]    search
+  [status]    search
+----------------------------------------------------------------
+  statuses:    ['thinking', 'search', 'search', 'search']
+  token count: 682
+  answer len:  2557
+  terminal:    done
+----------------------------------------------------------------
+answer (first 500 chars):
+Based on the INSTAR wiki, there are two main ways to work with MQTT on INSTAR cameras, depending on your camera model:
+
+1. Built-in MQTT Broker (2k+ WQHD cameras and higher)
+
+Newer INSTAR cameras (2k+ WQHD and above, such as the IN-9408, IN-9420, IN-8415, etc.) come with a pre-installed Mosquitto MQTTv5 broker. You configure it directly in the camera's web user interface. Open the MQTT Broker Configuration section in the camera's web UI and set:
+
+- The MQTT prefix (e.g., "cameras")
+- The MQTT ID
+----------------------------------------------------------------
+E2E_PASS

@@ -1,0 +1,22 @@
+Q: Wie konfiguriere ich den INSTAR MQTT Broker?
+----------------------------------------------------------------
+  [status]    thinking
+  [status]    search
+  [status]    search
+  [status]    search
+  [status]    search
+  [status]    search
+----------------------------------------------------------------
+  statuses:    ['thinking', 'search', 'search', 'search', 'search', 'search']
+  token count: 642
+  answer len:  2467
+  terminal:    done
+----------------------------------------------------------------
+answer (first 500 chars):
+Die Konfiguration des INSTAR MQTT Brokers erfolgt direkt in der WebUI der Kamera unter dem Smarthome-Menü (Netzwerk > MQTT). Die wichtigsten Einstellungen sind dabei:
+
+1. MQTT aktivieren: Der MQTT-Dienst ist standardmäßig deaktiviert. Sie müssen den entsprechenden Schalter umlegen, um den Broker zu starten.
+
+2. Externen MQTT Broker verwenden: Standardmäßig nutzt die Kamera ihren internen Broker auf 127.0.0.1. Wenn Sie die Kamera stattdessen an einen externen Broker (z. B. Mosquitto, HiveMQ oder 
+----------------------------------------------------------------
+E2E_PASS
