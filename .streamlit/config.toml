@@ -1,0 +1,14 @@
+# Streamlit configuration for the INSTAR Wiki Agent UI.
+# Picked up when the app is launched from the repository root with:
+#     streamlit run src/instar_wiki_agent/main.py
+
+[theme]
+base = "dark"
+primaryColor = "#10a37f"
+backgroundColor = "#212121"
+secondaryBackgroundColor = "#2b2b2b"
+textColor = "#ececec"
+font = "sans serif"
+
+[browser]
+gatherUsageStats = false

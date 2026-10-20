@@ -1,0 +1,531 @@
+# INSTAR Wiki Agent — Migration plan: Python/Streamlit → Go/Wails
+
+*Date: 2026-10-20* · Status: proposal (no code written yet)
+*Companion to `rust_migration.md` — this is the Go/Wails track chosen after
+`LangGraph-to-Rust-or-Go.md`. Both plans migrate the same parity target (see §3).*
+
+## 1. Goal and scope
+
+Replace the Python app (Streamlit UI + LangGraph ReAct agent + Ollama/LangChain
+stack) with a **Wails 2 desktop application**:
+
+```
+React 19 + TypeScript (Vite)         ── Wails IPC (Go methods + events) ──        Go core (stdlib)          ── HTTPS ──
+┌────────────────────────────┐       (bind + runtime EventsOn)      ┌──────────────────────────┐      ┌───────────────────────┐
+│ chat UI (dark, EN/DE)      │ ───────────────────────────────────▶ │ evaluator / ReAct loop   │ ────▶ │ Ollama (OpenAI-compat.│
+│ composer, status cue,      │ ◀─────────────────────────────────── │ tools: wiki search/scrape│      │ localhost:11434/v1    │
+│ suggestions, i18n          │    AgentEvent stream (status/token/  └──────────────────────────┘      │ Elasticsearch +        │
+└────────────────────────────┘    done/error), streaming answer                                         │ wiki.instar.com scraping│
+                                                                                                          └───────────────────────┘
+```
+
+- **Keep ALL functionality** of the current app (inventory in §3): evaluator
+  language detection, per-invocation tool binding, ReAct loop, streaming
+  answer, status cues, EN/DE interface toggle, new chat, suggestion pills,
+  error handling, the same event protocol shape.
+- Build on the existing Wails boilerplate in `src/instar-wiki-agent-go/`
+  (React-TS template, `wails/v2 v2.17.0` in `go.mod`).
+- The Python tree (`src/instar_wiki_agent/`) is **kept as the reference
+  implementation** for parity testing and remains runnable until (or unless)
+  the Go app is retired at the very end.
+- Deliverable per platform: one native desktop executable (no Python runtime,
+  no local web server). `wails build` produced from this repo already yields a
+  packaged binary (verified, §2).
+
+Out of scope (explicitly *not* part of "full functionality"): settings UI,
+persisted chat history, multiple concurrent runs, other LLM providers,
+markdown rendering (the system prompt forbids markdown in answers).
+
+## 2. Verified baseline (checked live during this planning pass)
+
+| Check | Result |
+|---|---|
+| `go` | go1.27.2 linux/amd64 ✅ |
+| `node` / `npm` | 26.7.0 / 12.0.2 ✅ |
+| Wails CLI (bundled `wails-binary/wails`) | v2.17.0, runs ✅ (`go install` would be blocked — see network row) |
+| `GOPROXY=proxy.golang.org` (default) | ❌ **blocked** (i/o timeout to `142.250.198.49`) |
+| `GOPROXY=https://goproxy.cn,direct` | ✅ works — 102 MB of modules in ~2.5 s ✅ |
+| npm registry `registry.npmjs.org` | ✅ reachable (PONG 0.8 s); `registry.npmmirror.com` also reachable (backup) |
+| GTK / WebKit | `gtk+-3.0` 3.24.52 ✅, `webkit2gtk-4.1` 2.54.1 ✅, **`webkit2gtk-4.0` absent and not in the repos** (Arch-based Omarchy) |
+| Wails v2.17 `webkit2_41` build tag | ✅ supported in source (cgo tag pair in `internal/frontend/desktop/linux/*` and `pkg/assetserver/webview/*`) |
+| **`wails build -tags webkit2_41`** | ✅ **full pipeline green** (bindings → npm install → Vite → Go production → packaging), binary links `libwebkit2gtk-4.1` + `libgtk-3`, 17.6 s after warm cache |
+| `wails dev` on this machine | ❌ **does not work** — see gotcha 2 below |
+| Ollama | running, v0.40.6 at `http://localhost:11434` ✅ |
+| **Ollama tool calling with `qwen3.8:latest`** (decisive assumption) | ✅ live `POST /v1/chat/completions` (OpenAI-compat) with `tool_choice:"required"` returned a proper `tool_calls[0]` for the German query (`set_language` → `{"language":"German language"}`) |
+| Wiki backends | `search.instar.wiki/wiki_en/_search?q=MQTT` returns hits ✅; `wiki.instar.com` reachable (301) ✅ |
+
+**Consequence:** both the evaluator (structured output via tool calling) and the
+ReAct loop rely on exactly this verified mechanism, so the Go core can drive the
+model with plain `net/http` against `POST /v1/chat/completions`. No LangGraph/LangChain
+port is needed — the graph we use is 3 node calls, 1 conditional edge, and
+message accumulation (see §3.1).
+
+### 2.1 Wails gotchas discovered (all verified, all avoidable)
+
+1. **`go build .` produces a silently no-op app on Linux.** Wails v2's
+   `internal/app` is tag-gated: `app_default_unix.go` (tags `!dev && !production`)
+   implements `Run() { return nil }`. Only the `production` tag (or `dev`) compiles
+   the real GTK/WebKit frontend in. A tag-less build "succeeds" and even links —
+   but only `libc`, no GTK at all. **Rule: never ship/`go build` without a tag.**
+   `wails build` adds `production` itself; manual builds need `-tags production`
+   (verified: `go build -tags 'production,webkit2_41'` links webkit2gtk-4.1).
+2. **`wails dev` (v2.17) cannot build on this machine.** The `dev` command has no
+   `-tags` flag and ignores project build tags, so its Go build defaults to
+   `webkit2gtk-4.0` → pkg-config failure here. (Reproduced twice, with and without
+   `GOFLAGS`.) Workarounds in §6, Phase 1 (default: don't need it — see dev-loop
+   option A). It works unchanged on machines that have `libwebkit2gtk-4.0-dev`.
+3. **Wails pins its webkit tag pair to `4.0`/`4.1`** — so add exactly one:
+   `webkit2_41` (this machine). `wails build` picks it up via `-tags` **or** the
+   `"build:tags"` field in `wails.json` (verified in Wails source,
+   `internal/project/project.go`).
+## 3. Inventory of the current app = the parity target
+
+### 3.1 Agent core (`src/instar_wiki_agent/agent.py`)
+
+1. **Model** — `ChatOpenAI` against Ollama: `model="qwen3.8:latest"`,
+   `temperature=0.6`, `top_p=0.95`, `base_url="http://localhost:11434/v1"`,
+   dummy key `"ollama"`. (Hard-coded; the Go port keeps the same values.)
+2. **Evaluator node** (runs exactly once first) — structured output
+   (`model_schema`, `method="function_calling"`): `language` is the single
+   source of truth; the model's own `wiki_base`/`wiki_api` fields are
+   deliberately *derived* from the language decision, not taken from the model
+   → German ⇒ `https://wiki.instar.com/de` +
+   `https://search.instar.wiki/wiki_de/_search`, else the `en` variants.
+3. **Agent node** — one model call per turn, tools **bound per invocation**
+   (the search tool is rebuilt with the language-specific endpoints); message
+   list = fresh system prompt (base prompt + "Always answer in {German|English}")
+   + accumulated messages. The call is *streamed*; chunks fold back into one
+   clean `AIMessage` for state.
+4. **Tool node** — executes each `tool_call`, appends one `ToolMessage` per call
+   echoing `tool_call_id`. Failures do **not** crash the loop: they go back to
+   the model as `"Tool not found: {name}"` / `"Tool call failed: {exc}"`.
+5. **Routing** — `tools` if the last AIMessage has `tool_calls`, else `END`;
+   `tool_node` always loops back. No checkpointing, interrupts, persistence or
+   parallelism anywhere — so a hand-rolled async-style Go loop covers it fully.
+6. **Tools**
+   - `search_instar_wiki(query, limit)` — `GET {wiki_api}?q={urlencoded query}`
+     → top `limit` hits as JSON array of `{title, score (rounded 3), description
+     (≤700 chars), url = wiki_base + sublink1 (null when absent)}`;
+     `"No wiki pages found for: {query}"`; `"Search failed: {exc}"`.
+   - `scrape_wiki_page(url)` — URL whitelist `https://wiki.instar.com/`
+     (`"Refused: …"` otherwise); visible text with `script, style, noscript,
+     svg, head, template` skipped; ≥2 whitespace collapsed to one space;
+     truncation at 5000 chars + `"... [truncated]"`; `"Scrape failed: {exc}"`.
+   - Shared HTTP helper: User-Agent `Mozilla/5.0 (INSTAR-Intro/0.5)`, 20 s
+     timeout, lossy UTF-8 decode.
+7. **Event protocol** (`stream_query`) — `("status","thinking"|"search")` →
+   `("token",text)*` → `("done",full)` or `("error",text)`. Only **agent-step**
+   tokens surface (evaluator chatter invisible); a chunk that looks like a tool
+   call (has tool_calls/chunks and no text) emits `("status","search")`.
+
+### 3.2 UI (`main.py` + `.streamlit/config.toml`)
+
+- Dark theme: background `#212121`, secondary `#2b2b2b`, text `#ececec`,
+  primary `#10a37f`, sans-serif.
+- Centered layout; title `INSTAR Wiki` (videocam icon) + localized subtitle.
+- Header row: EN/DE **interface** toggle + **New chat** button + note that the
+  toggle only changes menu language (answer language comes from the evaluator).
+- Chat history as bubbles from a session-state list; failed turns add **no**
+  assistant message.
+- Empty thread ⇒ 3 localized suggestion pills (one click = prompt sent).
+- Composer disabled while a reply streams (`submit_mode="disable"`).
+- Reply lifecycle: compact status cue shimmers `Thinking` → `Searching the
+  wiki`; on first token it collapses to "Thought" (complete) and the answer
+  streams in token-by-token; error → "Something went wrong: …" state.
+- Material Symbols icons; no hand-rolled HTML/CSS.
+
+### 3.3 Tests to replicate
+
+- `tests/test_main.py` (4 scenarios, mocked agent, no network): empty state
+  renders; a turn streams and reassembles every token; the error path adds no
+  assistant message; New chat clears history.
+- `tests/e2e_live.py` (real Ollama + network): asserts event protocol
+  `status* → token+ → done` and a non-empty answer for the MQTT-broker question.
+## 4. Target architecture
+
+### 4.1 Project layout (built on `src/instar-wiki-agent-go/`)
+
+The boilerplate is the standard Wails 2 React-TS app (`app.go` with a `Greet`
+sample, `main.go` wiring `wails.Run` + `embed.FS` of `frontend/dist`, standard
+`wails.json`). We extend it in place:
+
+```
+src/instar-wiki-agent-go/
+├── main.go                     wails.Run wiring (title/size unchanged)
+├── app.go                      ★ Wails shell: bound methods, event plumbing
+│                                 (StreamQuery, OpenURL) — no agent logic
+├── core/                       ★ agent core — a plain Go package with NO wails
+│   │                              imports, so it unit-tests without a GUI:
+│   ├── config.go               model, base_url, temperature, top_p, wiki endpoints
+│   ├── llm.go                  Ollama OpenAI-compat client: completions (plain)
+│   │                           + SSE streaming + tool-call chunk reassembly
+│   ├── events.go               AgentEvent + the run/event loop contract
+│   ├── agent.go                evaluator → loop{ agent-step; tool-step? } —
+│   │                           port of agent.py's graph, stdlib-only
+│   └── tools.go                search_instar_wiki + scrape_wiki_page (ported
+│                               incl. exact strings, whitelist, truncation)
+├── frontend/
+│   ├── index.html, package.json, vite.config.ts   (boilerplate, keep)
+│   ├── src/
+│   │   ├── App.tsx             root: theme, i18n, state, runAsk()
+│   │   ├── components/         Header, ChatThread, MessageBubble, StatusCue,
+│   │   │                       Composer, SuggestionPills
+│   │   ├── agent.ts            TS transport: EventsOn subscription + types;
+│   │   │                       + MockTransport for tests
+│   │   ├── i18n.ts             STRINGS en/de (copied from main.py — authoritative)
+│   │   ├── theme.css           tokens from .streamlit/config.toml
+│   │   └── App.css
+│   └── wailsjs/                generated bindings (regenerated by wails;
+│                               don't hand-edit)
+├── wails.json                  + "build:tags": "webkit2_41" (gotcha 3, §2.1)
+├── go.mod                      module; stdlib + golang.org/x/net (scraper)
+└── build/                      wails build output (gitignored)
+```
+
+Key design rules (mirror of the Rust plan's rules):
+
+1. **`core/` never imports wails** — the engine is unit-testable with a mock
+   HTTP LLM server, and `app.go` stays a ~100-line shell.
+2. **All outbound HTTP happens in Go** (Ollama, Elasticsearch, wiki scraping).
+   The React shell never touches the network.
+3. **Streaming over Wails runtime events**, not method return values:
+   `runtime.EventsEmit(ctx, "wiki-agent/event", AgentEvent)` from Go;
+   `EventsOn("wiki-agent/event", cb)` from JS (both APIs verified present in
+   the generated `wailsjs/runtime`).
+4. **`core/agent.go` mirrors §3.1 1:1** — including the "tool-decision chunk →
+   `status:search`" rule — so A/B parity testing is exact.
+### 4.2 What replaces what (component map)
+
+| Python/Streamlit piece | Go/Wails replacement |
+|---|---|
+| `ChatOpenAI` + Ollama | `net/http` → `POST /v1/chat/completions`, non-streaming (evaluator) **and** SSE streaming (agent). Verified working against local Ollama (§2). |
+| `with_structured_output(method="function_calling")` | plain tool call with `tool_choice: "required"` (exactly the verified curl) |
+| LangGraph `StateGraph` + nodes + conditional edge | hand-rolled loop in `core/agent.go`: `evaluator → loop { agent-step; if tool_calls { tool-step } else break }` (no framework — §3.1 has no persistence/interrupts) |
+| `st.session_state.messages` | React state in `App.tsx` (cleared by New chat) |
+| `st.chat_message` / avatars | `MessageBubble` CSS (`user` / `assistant`) |
+| `st.chat_input(submit_mode="disable")` | `Composer` — textarea + send button, disabled while a run is active |
+| `st.status` + `:shimmer[…]` | `StatusCue` component with a CSS shimmer animation |
+| `st.write_stream` | incremental `bubble += event.text` as events arrive |
+| `st.segmented_control` EN/DE | two-button segmented control switching `i18n` |
+| `st.button` New chat | button calling `setMessages([])` |
+| `st.pills` (empty thread only) | `SuggestionPills` rendered only when `messages.length === 0` |
+| `.streamlit/config.toml` theme | `theme.css` custom properties: `#212121 / #2b2b2b / #ececec / #10a37f` |
+| Material Symbols | self-hosted `material-symbols` woff2 + icon spans (offline-safe in China) |
+| cited URLs open as plain text links | clickable spans → `BrowserOpenURL(url)` (verified in wailsjs runtime) opens the **system browser** |
+| `st.rerun` model | none needed — React is event-driven |
+
+### 4.3 IPC / event contract (frozen in Phase 1)
+
+Go side (in `app.go` / `core`): bound method
+
+```go
+func (a *App) StreamQuery(query string) error  // starts goroutine, returns immediately
+```
+
+goroutine runs `core.RunStream(query, emit)` and pushes one JSON event per
+Python protocol step; event name constant `"wiki-agent/event"`:
+
+```json
+{"kind":"status","code":"thinking"} | {"kind":"status","code":"search"}
+{"kind":"token","text":"…"}
+{"kind":"done","text":"<full answer>"} | {"kind":"error","text":"…"}
+```
+
+- Single-run guard: `sync.Mutex`/`atomic.Bool` in `App` — a second `StreamQuery`
+  while one is live returns an error (UI also disables the composer).
+- Cancellation: `context` cancelled from `shutdown()` (window close) and a
+  bound `StopQuery()`, aborting in-flight HTTP calls (no half-answers left
+  running, no zombie goroutines).
+- JS side (`agent.ts`): `subscribeEvents(cb)` via `EventsOn`, `send(query)`;
+  a `MockTransport` with the same shape powers component tests and browser-side
+  UI development (dev-loop option A, §6).
+### 4.4 Behavior-parity details that must survive the port
+
+- Evaluator decision is the **single source of truth** for answer language *and*
+  wiki endpoints; the EN/DE toggle stays cosmetic-only.
+- Search tool schema exposed to the model = only `query` + `limit`; endpoints are
+  injected server-side — never leak into the model's tool args.
+- Tool errors are **returned to the model** as strings (loop continues);
+  transport-level run errors surface as an `error` event and end the turn.
+- Failed turns add **no** assistant message; the composer re-enables.
+- Only agent-step text is shown; evaluator chatter invisible.
+- Exact strings kept identical (they shape behavior and appear in prompt logs):
+  `"No wiki pages found for: …"`, `"Search failed: …"`, `"Scrape failed: …"`,
+  `"Refused: this tool only allows scraping pages from https://wiki.instar.com/"`,
+  `"... [truncated]"`.
+- One run at a time (guard in `app.go` + Composer disabled).
+- Reply language mirrors the evaluator decision; tool docstrings/descriptions and
+  the system prompt stay word-for-word.
+
+## 5. Build system, toolchain & China-network constraints (verified §2)
+
+Everything below is pinned and tested; copy it into the repo (`Makefile` + this doc).
+
+```bash
+# module proxy (proxy.golang.org is blocked; goproxy.cn works in ~2.5s for 102MB)
+go env -w GOPROXY=https://goproxy.cn,direct
+
+# npm (both registries reachable; npmmirror as the fast/fallback)
+npm config set registry https://registry.npmmirror.com   # optional but recommended
+
+# dev (wails CLI is the bundled binary; 'go install' is blocked by network)
+PATH=".../wails-binary:$PATH" wails build -tags webkit2_41   # or via "build:tags" in wails.json
+
+# manual builds must always carry a tag (gotcha 1, §2.1):
+CGO_ENABLED=1 go build -tags 'production,webkit2_41' -o out/instar-wiki-agent-go .
+```
+
+- **`wails.json` change:** add `"build:tags": "webkit2_41"` so `wails build`
+  needs no flags (supported by Wails v2.17 project config — verified in source).
+- **Sandbox note (agent runs only):** on this box `~/.cache` (Go cache) and
+  `~/.npm` are read-only — redirect `GOCACHE`, `GOMODCACHE`, `npm_config_cache`
+  into the repo's `.cache/` (already used during this planning pass; add `.cache/`
+  to `.gitignore`). A normal user shell doesn't need this.
+- **Version pin:** Wails CLI binary, `go.mod` (`wails/v2 v2.17.0`) and the
+  vendored source (`wails-2.17.0/v2/`) are all v2.17.0 — keep in lockstep.
+- **Runtime dependency note:** the Linux binary is dynamically linked against
+  GTK 3 + WebKit2GTK 4.1 (+ JavaScriptCoreGTK 4.1) — present on this distro by
+  default; document it for other target distros (or ship those packages).
+## 6. Phased migration steps
+
+Effort is a rough estimate for the *core* code (not polish).
+
+### Phase 0 — Baseline & toolchain (✅ done during this planning pass)
+- [x] Toolchain present (Go 1.27.2, Node 26.7.0, npm 12.0.2, wails CLI 2.17.0).
+- [x] Network paths verified + workaround pinned (goproxy.cn, npmmirror, bundled CLI).
+- [x] WebKit 4.1 build path verified end-to-end (`wails build -tags webkit2_41` green, §2).
+- [x] Ollama tool-calling + wiki backends verified live (§2).
+- [x] Wails v2.17 gotchas found in source (no-op default build, `wails dev` tags, `build:tags`).
+- [ ] (optional, 5 min) run the Python app once (`uv run instar-wiki-agent`) and
+      capture 2–3 real Q/A transcripts (EN + DE) for the A/B parity tests in Phase 6.
+
+### Phase 1 — Decisions & skeleton (~½ day)
+1. **Framework decision gate (do first).** Options: (a) hand-rolled `core/` with
+   `net/http` (recommended default — our graph is tiny, zero extra deps, exact
+   control of the event protocol; same conclusion as the Rust track); (b) a Go
+   LLM SDK (e.g. `sashabaranov/go-openai`) — only if (a)'s SSE/tool-chunk work
+   proves annoying. *Exit criterion: one-paragraph note appended here.*
+2. Add `"build:tags": "webkit2_41"` to `wails.json`; set `GOPROXY`/npm registry
+   (§5); add `core/` + `frontend/src/{components,i18n.ts,agent.ts,theme.css}` as
+   empty stubs; drop the `Greet` sample.
+3. **Dev-loop decision gate (machine-specific, gotcha 2).**
+   - **A (default here):** `npm run dev` (Vite :5173, HMR) drives UI work against
+     the `MockTransport`; every integration check runs the full `wails build`
+     (≈17 s) → dev window. Simple, no hacks, no extra state.
+   - **B:** patch the vendored Wails source (`wails-2.17.0/v2/`) via a `replace`
+     directive so `wails dev` also builds with `webkit2_41` — faster loop, more
+     surface area.
+   - **C:** on a machine with `libwebkit2gtk-4.0-dev`, plain `wails dev` works;
+     then use it there (e.g. CI/other laptops).
+   *Exit criterion: A/B/C chosen + written down; `wails build` still green.*
+4. Freeze the IPC contract (§4.3): Go `AgentEvent` struct + `StreamQuery`
+   signature + event name; TS types in `agent.ts` + `MockTransport`.
+   *Exit criterion: skeleton compiles (`wails build`), contract frozen.*
+
+### Phase 2 — Go core: LLM client (~½–1 day)
+5. `core/llm.go`: (a) non-streaming `chat/completions` JSON round-trip
+   (evaluator); (b) SSE streaming (agent step): parse `data:` lines, `[DONE]`,
+   accumulate `choices[0].delta` including multi-chunk `tool_calls`
+   (id/index/arguments may arrive fragmented).
+6. Unit tests against a scripted in-process HTTP server (`httptest`, stdlib):
+   stream reassembly, split tool_call args, error JSON, connection refused,
+   `finish_reason` handling.
+   *Exit criterion: `go test ./core/...` green for the client.*
+### Phase 3 — Go core: agent engine + tools (~1–2 days)
+7. Port `evaluator_node` → `runEvaluator(query) (language, endpoints)`:
+   `set_language`-style tool + `tool_choice:"required"`, exact prompt and enum
+   values, **derived-endpoints** rule (§4.4).
+8. Port `agent_node` → one streamed call, per-invocation tool schemas
+   (`search_instar_wiki` exposes only `query`+`limit` with the same docstring;
+   `scrape_wiki_page` as-is), fresh system prompt per call
+   (`BASE_SYSTEM_PROMPT` + "Always answer in {language}").
+9. Port `tool_node` → dispatch loop with `ToolMessage` (`tool_call_id` echo),
+   exact not-found/failure strings; loop-back = the Python conditional edge.
+10. Port `tools.go`: ES `GET …?q=` + hit mapping (title / score rounded 3 /
+    description ≤700 / `url = wiki_base+sublink1` or null) + `"No wiki pages
+    found for: …"`; scraper with URL whitelist, skip-tag set
+    (`script,style,noscript,svg,head,template`), whitespace collapse, 5000-char
+    truncation. HTML extraction: `golang.org/x/net/html` tokenizer (already in
+    the module graph via wails — promote to a direct require), mapped 1:1 onto
+    Python's `HTMLParser` skip logic.
+11. `core/agent.go` top-level: `RunStream(query, emit func(AgentEvent))`
+    producing **exactly** the Python event sequence including the
+    "tool-decision chunk → `status:search`" rule; `Run(query) string` as the
+    non-streaming wrapper (parity with `run_query`).
+12. Unit tests (scripted mock LLM): (a) direct answer, (b) search→answer,
+    (c) search→scrape→answer, (d) tool error keeps loop alive, (e) zero answer
+    text → `done("")`, (f) transport failure → `error`, (g) DE query selects DE
+    endpoints.
+    *Exit criterion: core suite green **and** a `go run` console harness that
+      runs one real Ollama query end-to-end and prints the event log.*
+
+### Phase 4 — Wails wiring (~½ day)
+13. `app.go`: `StreamQuery` (goroutine + single-run guard + `context` cancel on
+    `StopQuery()` and `shutdown()`), `OpenURL(u string)` via
+    `runtime.BrowserOpenURL`; remove `Greet`; keep `OnStartup` saving the ctx.
+14. Bindings regenerate automatically (`wailsjs/go/main/App.*`) — verify the
+    generated `StreamQuery` import lands in `agent.ts`.
+15. Smoke: one `wails build`, run the window, send a question through the still
+   -stub UI's console hook (or a temporary `window.ask()` debug button) and
+    watch `EventsOn` print raw events in the webview console.
+    *Exit criterion: live query round-trips UI → Go → Ollama → UI with streamed
+      text; Ollama-down case shows a readable error event, no crash.*
+### Phase 5 — React UI port (~1–2 days)
+16. `theme.css` tokens + base layout (centered column, header, scrollable
+    thread, pinned composer); drop boilerplate sample CSS/markup; self-host the
+    Material Symbols font under `src/assets/`.
+17. `i18n.ts` — copy the full EN/DE `STRINGS` tables from `main.py` verbatim
+    (authoritative), including the 3 localized suggestions per language.
+18. Components (order): `MessageBubble` → `StatusCue` (states: thinking →
+    searching → thought/error/no-answer, CSS shimmer, matching the §3.2
+    lifecycle exactly) → `Composer` (Enter sends, Shift+Enter newline, disabled
+    while active) → `SuggestionPills` (empty thread only, click = submit) →
+    `Header` (title, subtitle, EN/DE toggle, New chat, language note,
+    clickable cited-URL spans → `OpenURL`).
+19. `App.tsx`: state `messages[]`, `active`, `lang`; wire `runAsk(q)` to
+    `agent.ts`: append user bubble → consume events (status → cue, token →
+    grow the assistant bubble, done/error → finalize); on error: cue in error
+    state, **no** assistant message, composer re-enabled; New chat clears.
+    *Exit criterion: pixel-close dark UI, all six §3.2 behaviors working
+      against live Ollama in the built window.*
+
+### Phase 6 — Parity tests (~1 day)
+20. Extend core tests (Phase 3) with one multi-step conversation asserting the
+    *exact* event sequence against the scripted mock (structure, not text).
+21. React component tests (Vitest + Testing Library + jsdom): mirror the four
+    `test_main.py` scenarios 1:1 with the `MockTransport`
+    (empty state; turn streams & reassembles; error adds no assistant message;
+    New chat clears).
+22. **A/B parity run**: script running N fixed questions (EN + DE) through
+    Python `agent.py::stream_query` **and** Go `core.RunStream`, both against
+    real Ollama; record status/tool/token/terminal events; compare structural
+    equivalence (same tool names/args, same terminal, non-empty and
+    language-matched answers) — LLM outputs differ run-to-run, so compare
+    structure not text. `e2e_live.py` assertions are the spec.
+    *Exit criterion: green suites + one saved A/B transcript under `tests/`.*
+### Phase 7 — Packaging & release (~½ day)
+23. `wails build` (production, tags from `wails.json`); verify the packaged
+    binary in `build/bin/` outside the repo clone (fresh shell) — it must run
+    without Node/Python, needing only Ollama + GTK/WebKit runtime libs.
+    Rename/brand: `wails.json` `name`/`author`, window title, app icon
+    (`build/` assets + `wails build` icon flags), `productName`.
+24. Smoke on a clean user account (Ollama running): EN + DE question, error
+    path with Ollama stopped → readable localized state, zero crashes.
+25. Update top-level `README.md`: Go/Wails app as the primary deliverable
+    (build/run/test incl. §5 proxy notes), Python demoted to
+    "reference & parity harness"; decide keep-vs-archive (keep, recommended).
+    *Exit criterion: installable binary + README.*
+
+## 7. Risks & open questions (defaults in bold)
+
+1. **`wails dev` unusable on this machine** (gotcha 2). **Default: dev-loop A
+   (§6 Phase 1)** — Vite HMR + MockTransport for UI, full `wails build`
+   (≈17 s) for integrated runs. Only escalate to B (patch local Wails source)
+   if the rebuild loop hurts; C remains free on 4.0-equipped machines.
+2. **The no-op `go build` trap** (gotcha 1). Mitigation: §5 rules + a CI-style
+   `make build` that *always* passes tags; treat any GTK-free ELF as a bug, not
+   a build.
+3. **SSE `tool_calls` chunk reassembly** (arguments fragmenting across deltas,
+   multi-call index ordering) — mitigated by Phase 2's scripted-LLM tests using
+   a captured real-Ollama recording (capture one during Phase 3 step 12's live
+   run and keep it as a fixture).
+4. **HTML-text fidelity** vs Python's `HTMLParser` (Go's tokenizer is stricter
+   on malformed markup). **Mitigation:** port the skip-tag list verbatim and
+   diff extracted text on ~10 sample wiki pages (EN+DE) — script it, diff files.
+5. **Model non-determinism** → parity = structure + tool calls + language,
+   never text equality (Phase 6 step 22).
+6. **Ollama is a hard runtime dependency** inside a desktop app (newly user
+   facing): show a localized "Ollama not reachable" state on `error` events —
+   small, do it in Phase 4/5, not a settings screen.
+7. **China network for *users***: the binary itself only needs Ollama +
+   webkit/gtk libs; `go install golang.org/x/...` is never needed at runtime —
+   but **document the goproxy.cn/npmmirror settings** so a rebuild from source
+   on a CN network doesn't surprise anyone (already in §5).
+8. **Wails version drift**: v2.17 pinned across CLI binary, `go.mod`, and the
+   vendored source. Don't mix versions; if Wails later adds a proper
+   `--tags`/webkit-config for `dev`, prefer that over any local patch.
+9. **Concurrency correctness**: one agent goroutine at a time (guard); window
+   close cancels via context. Test the close-mid-stream path explicitly in
+   Phase 4 step 15's smoke.
+10. **Config hard-coding** (model/URL/temps in code, as today): keep parity;
+    settings UI stays out of scope. The dummy API key `"ollama"` keeps request
+    payloads comparable across the A/B harness.
+11. **Secrets**: none — Ollama local, wiki APIs unauthenticated (as today).
+12. **Platform matrix**: dev + target = this Linux box (Arch/Omarchy). Windows
+    boilerplate dir exists in the repo; a Windows release is a `wails build`
+    story elsewhere — deferred, not in scope here.
+## 8. Dependencies to add
+
+Go (`go.mod`) — deliberately minimal, stdlib-first:
+
+| Module | Why | Notes |
+|---|---|---|
+| `golang.org/x/net` (`html`) | tokenizer for the scraper (Phase 3 step 10) | already in the graph via wails — promote to a direct require; reachable through goproxy.cn |
+| *(none else required)* | `net/http` (SSE+JSON), `context`, `encoding/json`, `strings`, `net/url` are stdlib | if Phase 1 picks option (b): `sashabaranov/go-openai` instead of `llm.go` |
+
+Dev-only (Go): none — `net/http/httptest` covers the mock-LLM server.
+
+Frontend (`frontend/package.json`):
+
+| Dep | Why |
+|---|---|
+| *(production: none new)* | React 19 + Vite + TS already in the boilerplate |
+| `vitest`, `@testing-library/react`, `jsdom`, `@testing-library/jest-dom` (dev) | mirror the four `test_main.py` scenarios (Phase 6) |
+| Material Symbols font files (self-hosted under `src/assets/fonts/`, woff2) | icons identical to the Streamlit app, no CDN dependency |
+
+No component library needed — ~6 small components + plain CSS keeps the surface
+small (same stance as the Rust plan).
+
+Tooling (not Go/npm deps): the bundled `wails` CLI 2.17.0 (repo copy), `gcc`
++ `pkg-config` + gtk3/webkit2gtk-4.1 dev files (all present, §2).
+## 9. Acceptance checklist (definition of done)
+
+The Go/Wails app is "done" when, with Ollama running:
+
+- [ ] EN question → English answer, EN wiki endpoints hit; DE question
+      (e.g. *"Wie konfiguriere ich den INSTAR MQTT Broker?"*) → German answer,
+      DE endpoints hit (verified in the A/B transcript).
+- [ ] Multi-step turns (search → scrape → answer) complete and are cited with
+      URLs that open in the **system** browser.
+- [ ] Token-by-token streaming visible; status cue cycles thinking → searching
+      → thought/complete in the same order as the Streamlit app.
+- [ ] Composer disabled while streaming; one run at a time; window close during
+      a run leaves no zombie goroutine and no partial assistant message.
+- [ ] EN/DE interface toggle changes **labels only**.
+- [ ] New chat clears the thread; suggestion pills appear only when the thread
+      is empty and act as one-click prompts.
+- [ ] Ollama error / empty answer handled without a crash or a phantom
+      assistant message (localized, readable state).
+- [ ] Go core tests (mock LLM, stdlib `httptest`) + React component tests
+      (Vitest + fake transport) + one live A/B transcript all green.
+- [ ] `wails build` produces a packaged binary that runs without
+      Node/Python/Go installed (GTK3 + WebKit2GTK 4.x runtime present).
+- [ ] `README.md` documents build/run/test, including the §5 proxy notes for
+      CN-network machines.
+
+## Appendix — how this track differs from `rust_migration.md`
+
+| | Rust/Tauri | **Go/Wails (this plan)** |
+|---|---|---|
+| IPC | Tauri commands + `Channel<AgentEvent>` | Wails bound methods + runtime `EventsOn`/`EventsEmit` |
+| HTTP/SSE | `reqwest` + tokio | stdlib `net/http` (goroutine = the "runtime") |
+| HTML parse | `scraper`/`kuchikiki` | `golang.org/x/net/html` tokenizer |
+| LangGraph replacement | hand-rolled loop in `core/agent.rs` | hand-rolled loop in `core/agent.go` (same conclusion) |
+| Linux webkit | webkit2gtk-4.1 (Tauri v2 needs 4.1) | webkit2gtk-4.1 via Wails' `webkit2_41` build tag (default 4.0 absent here) |
+| Unique gotchas | cargo feature verification | no-op `go build` trap, `wails dev` tag limits, `build:tags` in wails.json |
+| Effort | moderate–high | moderate (slightly lower: stdlib covers the LLM client; UI port identical) |
+
+The parity target (§3), event protocol (§4.3) and acceptance bar (§9) are the
+same in both tracks, so either deliverable can be chosen against the *same*
+checklist.
+
+
+
+
+
+
+
+
+
+
+

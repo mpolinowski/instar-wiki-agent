@@ -1,0 +1,443 @@
+# INSTAR Wiki Agent — Migration plan: Python/Streamlit → Rust/Tauri
+
+*Date: 2026-10-20* · Status: proposal (no code written yet)
+
+## 1. Goal and scope
+
+Replace the Python app (Streamlit UI + LangGraph ReAct agent + Ollama/LangChain
+stack) with a **native Tauri 2 desktop application**:
+
+```bash
+React 19 + TypeScript (Vite)      ── Tauri IPC (serde JSON events) ──         Rust core (tokio)                      ── HTTPS ──
+┌────────────────────────────┐      (invoke + streamed AgentEvent)       ┌──────────────────────────┐        ┌──────────────────────────┐
+│ chat UI (dark, EN/DE)      │ ───────────────────────────────────────▶ │ evaluator / agent loop   │ ────▶ │ Ollama (OpenAI-compat.   │
+│ composer, status cue,      │ ◀─────────────────────────────────────── │ tools: wiki search/scrape│        │ localhost:11434/v1       │
+│ suggestions, i18n          │     streamed events, streaming answer     └──────────────────────────┘        │ Elasticsearch +          │
+└────────────────────────────┘                                                                               │ wiki.instar.com scraping │
+                                                                                                             └──────────────────────────┘
+```
+
+- **Keep ALL functionality** of the current app (see §3 inventory): evaluator
+  language detection, per-invocation tool binding, ReAct loop, streaming
+  answer, status cues, EN/DE interface toggle, new chat, suggestion pills,
+  error handling, the same event protocol shape.
+- The Python tree (`src/instar_wiki_agent/`) is **kept as the reference
+  implementation** for parity testing and remains runnable until (or unless)
+  the Rust app is retired at the very end.
+- Deliverable per platform: one bundled desktop executable (no Python runtime,
+  no local web server). Tauri's release profile in the boilerplate is already
+  tuned for that (`lto = true`, `strip = true`, `panic = "abort"`).
+
+Out of scope (explicitly *not* part of "full functionality", only listed so
+they don't sneak in): settings UI, persisted chat history, multiple
+concurrent runs, other LLM providers, markdown rendering (the system prompt
+forbids markdown in answers).
+
+## 2. Verified baseline (checked during this planning pass)
+
+Everything below was verified on this machine before writing the plan:
+
+| Check | Result |
+|---|---|
+| `rustc` / `cargo` | 1.98.1 ✅ |
+| `node` / `npm` | 26.7.0 / 12.0.2 ✅ (`node_modules` already installed in the boilerplate) |
+| Ollama | running, v0.40.6 at `http://localhost:11434` ✅ |
+| webkit2gtk-4.1 (Tauri Linux req.) | 2.54.1 present ✅ |
+| Tauri boilerplate `cargo check` (src-tauri) | **passes** (32 s cold-cache free) ✅ |
+| React boilerplate `npm run build` | **passes**, dist output produced ✅ |
+| **Ollama tool calling with `qwen3.8:latest`** (the single most important technical assumption) | live `chat/completions` call with `tool_choice: "required"` returned a proper `tool_calls[0]` (id + JSON `arguments`) for the German test query ✅ |
+
+That last check is decisive: both the Python evaluator node
+(`with_structured_output(..., method="function_calling")`) and the ReAct
+tool-node rely on exactly this OpenAI-compatible tool-calling mechanism, and
+it works against the local Ollama. The Rust core can therefore drive the model
+with plain `POST /v1/chat/completions` (streaming + tools) instead of needing a
+LangChain/LangGraph port at all.
+
+## 3. Inventory of the current app = the parity target
+
+### 3.1 Agent core (`src/instar_wiki_agent/agent.py`)
+
+1. **Model** — `ChatOpenAI` against Ollama: `model="qwen3.8:latest"`,
+   `temperature=0.6`, `top_p=0.95`, `base_url="http://localhost:11434/v1"`,
+   dummy key `"ollama"`. (Hard-coded; the Rust port keeps the same values as
+   constants.)
+2. **Evaluator node** (runs exactly once first) — structured output
+   (`model_schema`: `language` as the single source of truth; the model's
+   own `wiki_base`/`wiki_api` fields are deliberately *derived* from the
+   language decision, not taken from the model) → German ⇒
+   `https://wiki.instar.com/de` +
+   `https://search.instar.wiki/wiki_de/_search`, else the `en` variants.
+3. **Agent node** — one model call per turn, tools **bound per invocation**
+   (the search tool is rebuilt with the language-specific endpoints), message
+   list = fresh `SystemMessage` (base prompt + "Always answer in
+   {German|English}") + accumulated messages. Call is *streamed*; chunks are
+   folded back into one clean `AIMessage` for state.
+4. **Tool node** — executes each `tool_call` from the last AIMessage, appends
+   one `ToolMessage` per call echoing `tool_call_id`. Failures do **not**
+   crash the loop: they are returned to the model as the strings
+   `"Tool not found: {name}"` / `"Tool call failed: {exc}"`.
+5. **Routing** — `tools` if the last AIMessage has `tool_calls`, else `END`;
+   `tool_node` always loops back to the agent. No checkpointing, no
+   interrupts, no persistence, no parallel fan-out. **The graph machinery we
+   actually consume is: 3 node calls, 1 conditional edge, message
+   accumulation, and node-tagged message streaming.**
+6. **Tools**
+   - `search_instar_wiki(query, limit)` — `GET {wiki_api}?q={url-encoded query}`
+     → top `limit` hits as a JSON array of
+     `{title, score (rounded to 3), description (≤700 chars), url =
+     wiki_base + sublink1 (`null` when absent)}`;
+     `"No wiki pages found for: {query}"`;
+     `"Search failed: {exc}"`.
+   - `scrape_wiki_page(url)` — refuses URLs not starting with
+     `https://wiki.instar.com/`
+     (`"Refused: this tool only allows scraping pages from https://wiki.instar.com/"`);
+     extracts visible text *skipping* `script, style, noscript, svg, head,
+     template`; collapses ≥2 whitespace to one space;
+     truncates at 5000 chars + `"... [truncated]"`;
+     `"Scrape failed: {exc}"`.
+   - Both share an HTTP helper (User-Agent `Mozilla/5.0 (INSTAR-Intro/0.5)`,
+     20 s timeout, lossy UTF-8 decode).
+7. **Public API / event protocol** — `stream_query(q)` / `run_query(q)`
+   yielding `("status", "thinking"|"search")` → `("token", text)*` →
+   `("done", full_text)` or `("error", text)`. Only **agent-node** tokens are
+   surfaced; the evaluator call is invisible. A chunk that *looks like a tool
+   call* (has `tool_calls`/`tool_call_chunks` and no text) emits
+   `("status", "search")` instead of text.
+
+### 3.2 UI (`main.py` + `.streamlit/config.toml`)
+
+- Dark theme: `backgroundColor #212121`, `secondaryBackgroundColor #2b2b2b`,
+  `textColor #ececec`, `primaryColor #10a37f`, sans-serif.
+- Centered layout, title `INSTAR Wiki` (videocam icon) + localized subtitle.
+- Header row: EN/DE **interface** toggle (segmented control) + **New chat**
+  button + a one-line note that the toggle only affects menu language — the
+  *answer* language is decided by the evaluator from the question.
+- Chat history as native bubbles (native avatars) from a session-state list.
+- When the thread is **empty**, suggestion pills (3 localized prompts) offer
+  alternatives and one click becomes the prompt.
+- Composer is disabled while a reply is streaming (`submit_mode="disable"`).
+- Reply lifecycle: compact **status cue shimmers** through "Thinking" →
+  "Searching the wiki"; on the first token it collapses to "Thought"
+  (complete) and the answer **streams in token-by-token** above the composer;
+  error → status shows "Something went wrong: …" (error state); zero tokens →
+  "The agent returned no answer." A failed turn must **not** create an
+  assistant message.
+- Material Symbols icons; no hand-rolled HTML/CSS.
+
+### 3.3 Tests to replicate
+
+- `tests/test_main.py` (4 scenarios, mocked agent, no network): empty state
+  renders; a turn streams and reassembles every token; the error path does not
+  fabricate an answer; New chat clears history.
+- `tests/e2e_live.py` (real Ollama + network): asserts the event protocol
+  `status* → token+ → done` and a non-empty answer for a default MQTT-broker
+  question.
+
+## 4. Target architecture
+
+### 4.1 Crate / project layout (built on the existing boilerplate)
+
+The boilerplate (`src/instar-wiki-agent-rust/`) is a standard Tauri 2 app:
+Vite + React 19 + TS shell, `tauri = "2"`, `tauri-plugin-opener`,
+`serde`/`serde_json`, a tuned release profile. We extend it in place (a
+sibling workspace member or a plain `src-tauri` + `core/` folder are both
+fine — **decision**, default: plain folders, no workspace):
+
+```
+src/instar-wiki-agent-rust/
+├── … (existing: index.html, src/, vite.config.ts, package.json)
+├── src/                      React UI (replaces the greet sample)
+│   ├── App.tsx               root: theme, i18n, state
+│   ├── components/           Header, ChatThread, MessageBubble, StatusCue,
+│   │                         Composer, SuggestionPills
+│   ├── i18n.ts               STRINGS en/de (copied from main.py)
+│   ├── agent.ts              TS client: invoke() + event types (AgentEvent)
+│   ├── theme.css             dark theme tokens from .streamlit/config.toml
+│   └── App.css
+├── src-tauri/
+│   ├── Cargo.toml            + reqwest, tokio, sse/eventsource, html parsing,
+│   │                         thiserror, (dev: wiremock)
+│   ├── src/
+│   │   ├── main.rs / lib.rs  tauri::Builder + invoke_handler (greet removed)
+│   │   ├── core/             ★ agent core, Tauri-free (pure Rust crate-ish modules)
+│   │   │   ├── llm.rs        Ollama OpenAI-compatible client: completions,
+│   │   │   │                 SSE streaming, tool schemas (tokio + reqwest)
+│   │   │   ├── agent.rs      graph: evaluator / agent-step / tool-step / loop,
+│   │   │   │                 state, message aggregation (port of agent.py)
+│   │   │   ├── tools.rs      search_instar_wiki + scrape_wiki_page (ported,
+│   │   │   │                 incl. exact error strings & URL whitelist)
+│   │   │   ├── events.rs     AgentEvent enum ({status|token|done|error}) —
+│   │   │   │                 the contract the UI consumes
+│   │   │   └── config.rs     model, base_url, temperature, top_p, endpoints
+│   │   └── commands.rs       #[tauri::command] thin wrappers: stream_ask()
+│   │                         pushing AgentEvent via tauri Channel; abort
+│   │                         handling via tokio AbortHandle
+│   ├── capabilities/default.json   (keep core:default + opener:default)
+│   └── tauri.conf.json             (product name, bundler targets: keep)
+```
+
+Key design rules:
+
+1. **The `core/` modules never import `tauri`** — that lets the agent engine
+   be unit-tested with a mock LLM server (like `test_main.py`) and keeps the
+   Tauri layer a ~100-line shell.
+2. **All outbound HTTP happens in Rust** (Ollama, Elasticsearch, wiki
+   scraping). The React shell never touches the network → no CSP/network
+   permissions needed, and the `csp: null` in the boilerplate stays fine.
+3. **Streaming over a Tauri v2 `Channel`**: `stream_ask(query, Channel)`.
+   Rust pushes `AgentEvent` (serde JSON: `{"type":"status","code":"thinking"}`,
+   `{"type":"token","text":"…"}`, `{"type":"done","text":"…"}`,
+   `{"type":"error","text":"…"}`) as it happens; JS consumes with `channel.onMessage(cb)`.
+   (Alternative if you prefer: `emit`/`listen` — same effect, weaker typing.)
+4. **`events.rs` mirrors the Python event protocol 1:1** — this keeps the UI
+   port a mechanical translation of the `main.py` turn handler and makes
+   A/B parity testing exact (same event sequence expectations as
+   `e2e_live.py`).
+
+### 4.2 What replaces what (component map)
+
+| Python/Streamlit piece | Rust/Tauri replacement |
+|---|---|
+| `ChatOpenAI` + Ollama | `reqwest` → `POST /v1/chat/completions`, non-streaming (evaluator) & SSE streaming (agent). Verified working against local Ollama (see §2). |
+| `with_structured_output(method="function_calling")` | plain tool call with `tool_choice: "required"` (exactly what the verified curl did) |
+| LangGraph `StateGraph` + nodes + conditional edge | hand-rolled async ReAct loop in `core/agent.rs`: `evaluator → loop { agent-step; if tool_calls { tool-step } else break }` |
+| `st.session_state.messages` | React state in `App.tsx` (session history; cleared by New chat) |
+| `st.chat_message` / avatars | `MessageBubble` CSS (`user` / `assistant` classes) |
+| `st.chat_input(submit_mode="disable")` | `Composer` — `<textarea>` + send button, both `disabled` while a run is active |
+| `st.status` + `:shimmer[...]` | `StatusCue` component with CSS shimmer (or simple spinner) |
+| `st.write_stream` | incremental `assistantMessage += event.text` as channel events arrive |
+| `st.segmented_control` EN/DE | two-button segmented control (or `@headlessui`) switching `i18n` |
+| `st.button` New chat | button calling `setMessages([])` |
+| `st.pills` suggestions (empty thread only) | `SuggestionPills` rendered only when `messages.length === 0` |
+| `.streamlit/config.toml` theme | `theme.css` custom properties: `#212121 / #2b2b2b / #ececec / #10a37f` |
+| Material Symbols | `@font-face`/Google-fonts web font + `material-symbols` spans |
+| `st.rerun` model | none needed — React is event-driven |
+
+### 4.3 Behavior-parity details that must survive the port
+
+- Evaluator decision is the **single source of truth** for answer language
+  *and* wiki endpoints; the EN/DE toggle stays cosmetic-only.
+- The search tool schema exposed to the model exposes only `query` + `limit`;
+  endpoints are injected — do *not* leak endpoints into tool args.
+- Tool errors are **returned to the model** as strings (loop continues);
+  transport-level run errors surface as an `error` event and end the turn.
+- Failed turns add **no** assistant message; the composer re-enables.
+- Only agent-step text is shown; evaluator/structured-output chatter is
+  invisible (trivial in Rust since the evaluator is a separate non-streamed
+  call).
+- Exact strings: `"No wiki pages found for: …"`, `"Search failed: …"`,
+  `"Scrape failed: …"`, `"Refused: this tool only allows scraping pages from
+  https://wiki.instar.com/"`, `"... [truncated]"` — keep them identical (they
+  shape the model's behavior and appear in the prompt log).
+- One run at a time (guard in `commands.rs` + Composer disabled).
+
+## 5. Phased migration steps
+
+Effort is a rough estimate for the *core* code (not polish).
+
+### Phase 0 — Baseline & toolchain (✅ already verified, §2)
+- [x] Toolchain present (Rust 1.98.1, Node 26.7.0, webkit2gtk-4.1, Ollama).
+- [x] Boilerplate `cargo check` + `npm run build` green.
+- [x] Ollama tool-calling verified with `qwen3.8:latest`.
+- [ ] (optional, 5 min) run the Python app once (`uv run instar-wiki-agent`)
+      and grab a few real Q/A transcripts for the A/B parity tests in Phase 6.
+
+### Phase 1 — Design decisions & skeleton (½ day)
+1. **Framework decision gate (do this first).** Evaluate the Rust agent
+   crates named in `LangGraph-to-Rust-or-Go.md` (`langgraph`, `langchainrust`)
+   against three hard requirements: (a) OpenAI-compatible endpoint + Ollama,
+   (b) streaming completions with tool calls, (c) structured output via tool
+   calls. If one comfortably covers them, use it for the loop; if not (likely,
+   given how small our graph is), **hand-roll the ReAct loop in
+   `core/agent.rs` (~300–400 lines) — this is the recommended default.** We
+   do not use any LangGraph persistence, interrupts, or parallelism, so a
+   graph framework buys little.
+   *Exit criterion:* a written note (append to this file) choosing the path.
+2. Pin the crate set in `Cargo.toml` (see §7).
+3. Create the `core/` modules with empty types: `AgentEvent`, `AgentState`,
+   `Message` (role, content, tool_calls, tool_call_id), `ToolCall`,
+   `WikiEndpoints`, and the two tool signatures.
+4. Define the TS-side `AgentEvent` type + `src/agent.ts` (invoke wrapper,
+   event listener) — freeze the IPC contract.
+   *Exit criterion:* `cargo check` green with the skeleton; contract frozen.
+
+### Phase 2 — Rust core: LLM client (½–1 day)
+5. `core/llm.rs`: `reqwest` JSON round-trip (non-streaming) — used by the
+   evaluator; then SSE streaming of `chat/completions` (parse `data:` lines,
+   handle `[DONE]`, accumulate `choices[0].delta` incl. `tool_calls` chunks).
+6. Unit tests against a mock server (dev-dep `wiremock` or a tiny in-test
+   hyper listener): stream reassembly, multi-chunk tool_call args, error
+   JSON, connection-refused.
+   *Exit criterion:* client passes unit tests; `cargo test --lib green`.
+
+### Phase 3 — Rust core: agent engine + tools (1–2 days)
+7. Port `evaluator_node` → `run_evaluator(query) -> (language, endpoints)`
+   using the `set_language` tool + `tool_choice: "required"` (exact prompt,
+   enum values, and the *derived-endpoints* rule from §4.3).
+8. Port `agent_node` → one streamed call with the per-invocation tool schemas
+   (search tool args = only `query`, `limit`; same docstrings as tool
+   descriptions), fresh system prompt per call ("Always answer in …").
+9. Port `tool_node` → dispatch, `ToolMessage` with `tool_call_id`, exact
+   error strings for not-found/failure; loop-back logic = the conditional
+   edge in `route_after_agent`.
+10. Port `tools.rs`: Elasticsearch `GET ...?q=`, hit mapping (title/score
+    r3/description ≤ 700/url or null), `No wiki pages found`; scraper with
+    URL whitelist + skip-tag list + whitespace collapse + 5000 truncation.
+    (HTML parsing: `scraper`+`html5ever` or `kuchikiki` — pick in Phase 1.)
+11. `events.rs` + `run_query(stream)`: implement `run_stream(query, sender)`
+    producing exactly the Python event sequence (`thinking` → `search`* →
+    `token`* → `done` | `error`), including the "looks like a tool decision"
+    rule that converts tool-decision chunks to `("status","search")`.
+12. Unit tests: mock-LLM scenarios covering (a) answer in 1 step,
+    (b) search → answer, (c) search → scrape → answer, (d) tool error keeps
+    the loop alive, (e) no answer text → `done("")` → UI "no answer",
+    (f) transport failure → `error`.
+    *Exit criterion:* core test suite green; a small CLI example (or a test
+    binary) that runs one real Ollama query end-to-end and prints the events.
+
+### Phase 4 — Tauri wiring (½ day)
+13. `commands.rs`: `#[tauri::command] stream_ask(query: String, channel:
+    Channel<AgentEvent>) -> Result<String, AgentError>` — spawn the core
+    streaming run, guard against concurrent runs (per-window `Mutex<Option<AbortHandle>>`),
+    map transport errors to structured `AgentError`s.
+14. Replace `greet`, register the command in `lib.rs`; keep
+    `tauri-plugin-opener` and add a `open_url` command (or call the opener
+    plugin directly from React) so cited wiki URLs open in the system browser
+    — **not** inside the webview.
+15. Verify: `npm run tauri dev` — the shell can send one query and print the
+    raw events in the console (UI not yet built).
+    *Exit criterion:* one live query round-trips shell → Rust → Ollama → shell
+    with streamed text visible.
+
+### Phase 5 — React UI port (1–2 days)
+16. `theme.css` tokens + base layout (centered column, header, scrollable
+    thread, pinned composer); drop the boilerplate sample CSS/markup.
+17. Port `i18n.ts` (copy the full EN/DE `STRINGS` tables from `main.py` —
+    they are the authoritative copy).
+18. Components (order of work): `MessageBubble` → `StatusCue` (shimmer
+    states: thinking → searching → thought/error/no-answer, matching the
+    §4.3 lifecycle) → `Composer` (Enter submits, Shift+Enter newline,
+    disabled while active) → `SuggestionPills` (empty thread only, click →
+    submit) → `Header` (title, subtitle, EN/DE segmented toggle,
+    New-chat, language note).
+19. `App.tsx`: state `messages[]`, `active` flag, `lang`; wire
+    `runAsk(q)` to `src/agent.ts`; append user bubble, stream tokens into the
+    growing assistant bubble, then persist it; on error → StatusCue error
+    state, no assistant message; New chat clears.
+20. Icons: Material Symbols web font; `title/subtitle/button` text identical
+    to the Streamlit app.
+    *Exit criterion:* pixel-close dark UI, all six behaviors of §3.2 working
+    manually against live Ollama.
+
+### Phase 6 — Parity tests (1 day)
+21. **Rust core tests** (already landed in Phase 3) — extend with an
+    integration test that drives `run_stream` against a scripted mock LLM and
+    asserts the *exact* event sequence for a multi-step conversation.
+22. **React component tests** (Vitest + React Testing Library — dev-deps
+    `vitest`, `@testing-library/react`, `jsdom`): mirror the four
+    `test_main.py` scenarios 1:1 (empty state; turn streams and reassembles;
+    error path adds no assistant message; New chat clears) with a fake
+    `agent.ts` transport.
+23. **A/B parity run**: script that runs N fixed questions through
+    `agent.py::stream_query` (Python, real Ollama) and `core::run_stream`
+    (Rust, real Ollama), records status/tool/token/terminal events; compare
+    structural equivalence (same tool names/args, same terminal, non-empty
+    and language-matched answers). LLM outputs differ run-to-run, so compare
+    *structure*, not text. (Port `e2e_live.py` assertions — they are the spec.)
+    *Exit criterion:* green suites + one A/B transcript saved under `tests/`
+    (or docs/) for the record.
+
+### Phase 7 — Packaging & release (½ day)
+24. `tauri build` (release profile is already tuned); verify bundles for the
+    targets you ship (`"all"` currently — realistically: Linux `.deb`/
+    `.AppImage` + Windows). Rename: `productName` + `identifier` + icons are
+    already generic Tauri assets — swap for INSTAR branding.
+25. Smoke the packaged binary on a clean user account (Ollama running) — the
+    app must show a readable error when Ollama is down, not crash.
+26. Update the top-level `README.md`: add the Rust app as the primary
+    deliverable (build/run/test), demote the Python app to "reference &
+    parity harness". Decide: keep Python tree (recommended) or archive it.
+    *Exit criterion:* installable package + README.
+
+## 6. Risks & open questions (defaults in bold)
+
+1. **LangGraph crate vs hand-rolled loop.** The `langgraph`/`langchainrust`
+   crates may not (yet) cover Ollama-compatible streaming + tool calls to our
+   satisfaction; and our graph genuinely doesn't need a framework.
+   **Default: hand-rolled ReAct loop; revisit only if Phase 1's spike shows a
+   crate fits perfectly (spike = one morning, capped).**
+2. **SSE/`tool_calls` chunk reassembly subtleties** (args arriving as JSON
+   string fragments across deltas) — mitigated by Phase 2's mock-server
+   tests with a canned multi-chunk recording of a real Ollama response
+   (record one during Phase 3 step 12's live check).
+3. **HTML-text fidelity vs Python's `html.parser`** — Rust's DOM crates are
+   stricter; risk on weird wiki markup. **Mitigation:** port the skip-tag
+   list verbatim, then diff extracted text (Python vs Rust) on ~10 sample
+   wiki pages in Phase 3 step 10.
+4. **Model non-determinism** makes text-level parity impossible to assert —
+   parity = event-structure + tool-call + language checks (Phase 6 step 23).
+5. **Ollama is a hard runtime dependency** (same as today, but now inside a
+   desktop app) — decide error UX for "connection refused": **show the
+   localized error state (no crash), optionally add a "Ollama not reachable"
+   hint — small, do it in Phase 4.**
+6. **Windows/macOS webview differences** (fonts, shimmer CSS). Linux dev is
+   verified; if we ship Windows, add a CI matrix (GitHub Actions +
+   `tauri build`) — cheap, defer to Phase 7.
+7. **Cancellation** — Python can't cancel a rerun mid-stream; Tauri lets the
+   user close the window. **Default:** on window close the abort handle
+   cancels the tokio task (free win, no scope growth).
+8. **Config hard-coding** (model/URL/temps live in code in both worlds today)
+   — keep parity; settings UI is explicitly out of scope.
+9. **Secret handling:** none needed — Ollama is local, the API key is the
+   dummy string `"ollama"` (keep the same dummy value so request payloads
+   compare).
+
+## 7. Dependencies to add (Phase 1 step 2)
+
+Rust (`src-tauri/Cargo.toml`) — all standard, stable crates:
+
+| Crate | Why | Notes |
+|---|---|---|
+| `reqwest` (`json`, `stream`) | HTTP client (Ollama, ES, scraping) | `rustls-tls` to keep it boring; timeouts ~20 s as in Python |
+| `tokio` (`rt-multi-thread`, `macros`, `sync`) | async runtime, `AbortHandle`, mpsc for events | tauri v2 is async-ready for command results; our streaming uses `Channel` directly |
+| SSE parsing — `eventsource-stream` (or hand-rolled `data:` split in `llm.rs`) | stream `chat/completions` delta chunks | hand-rolled is ~30 lines and avoids an extra dep; decide in Phase 1 |
+| `scraper` + `html5ever` (or `kuchikiki`) | HTML → visible text w/ per-tag walking | `krates`-ish tag-walk matches Python's `HTMLParser.skip` logic |
+| `thiserror` | typed errors across core/commands boundary | — |
+| `futures-util` (or `async-stream`) | stream combinators in `llm.rs`/`agent.rs` | only if SSE crate needs it |
+| `serde`/`serde_json` | already present (boilerplate) | — |
+| `wiremock` (dev) | mock Ollama/ES in tests | dev-dependency only |
+
+Frontend (`package.json`):
+
+| Dep | Why |
+|---|---|
+| `@tauri-apps/api`, `@tauri-apps/plugin-opener` | already present (boilerplate) |
+| `vitest`, `@testing-library/react`, `jsdom`, `@testing-library/jest-dom` (dev) | mirror `test_main.py` scenarios |
+| Material Symbols font (self-hosted copy under `public/fonts/`) | icons match the Streamlit app's look |
+
+No React component library needed — the UI is ~6 small components and the
+boilerplate ships plain-CSS (`App.css`); keep it dependency-light.
+
+## 8. Acceptance checklist (definition of done)
+
+The Rust/Tauri app is "done" when, with Ollama running:
+
+- [ ] EN question → English answer, EN wiki endpoints hit; DE question
+      (e.g. *"Wie konfiguriere ich den INSTAR MQTT Broker?"*) → German
+      answer, DE endpoints hit (verified in A/B transcript).
+- [ ] Multi-step turns (search → scrape → answer) complete and are cited
+      with URLs that open in the external browser.
+- [ ] Token-by-token streaming visible; status cue cycles thinking →
+      searching → thought/complete — same order as the Streamlit app.
+- [ ] Composer disabled during streaming; one run at a time.
+- [ ] EN/DE interface toggle changes **labels only**.
+- [ ] New chat clears the thread; suggestion pills only shown when empty and
+      act as one-click prompts.
+- [ ] Ollama error / empty answer handled without a crash or a phantom
+      assistant message.
+- [ ] Rust core tests (mock LLM) + React component tests (fake transport)
+      + one live A/B transcript all green.
+- [ ] `tauri build` produces an installable bundle for the target platform
+      that runs without Node/Python installed.
+- [ ] README documents build, run, and test for the Rust app.

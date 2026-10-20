@@ -8,3 +8,9 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Go/Wails build caches (GOCACHE / GOMODCACHE / npm cache)
+.cache/
+
+wails-2.17.0
+wails-binary
