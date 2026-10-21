@@ -14,6 +14,6 @@ pub mod tools;
 
 pub use agent::{Agent, AgentState, EventSink, VecSink};
 pub use events::{AgentEvent, StatusKind};
-pub use llm::{LlmClient, LlmError};
-pub use messages::{Message, Role, ToolCall};
+pub use llm::{CompleteResult, CompleteToolCall, LlmClient, LlmError, SseStream, StreamChunk};
+pub use messages::{Message, Role, ToolCall, ToolCallFunction};
 pub use tools::{ScrapeTool, SearchTool};

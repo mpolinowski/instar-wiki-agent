@@ -13,6 +13,22 @@ pub enum Role {
     Tool,
 }
 
+/// `function` block of a tool call (OpenAI wire shape — must be nested, not
+/// top-level, or the echoed message is rejected by the model API).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolCallFunction {
+    pub name: String,
+    /// Raw JSON-object string (parsed once the stream is fully assembled).
+    /// `String` (not `Option`) so a partially assembled call serializes as `{}`.
+    pub arguments: String,
+}
+
+impl Default for ToolCallFunction {
+    fn default() -> Self {
+        Self { name: String::new(), arguments: "{}".into() }
+    }
+}
+
 /// One requested tool call on an assistant message (OpenAI wire shape).
 ///
 /// `arguments` is kept as a JSON *string* exactly as Ollama sends it in
@@ -26,10 +42,8 @@ pub struct ToolCall {
     #[serde(rename = "type", default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub call_type: Option<String>,
-    /// Raw JSON-object string, e.g. `{"query": "mqtt broker config"}`.
-    /// `None` until a non-empty fragment has arrived (a partial delta).
-    pub name: Option<String>,
-    pub arguments: Option<String>,
+    #[serde(default)]
+    pub function: ToolCallFunction,
 }
 
 /// One message of the accumulated state (LangGraph `AgentState.messages`

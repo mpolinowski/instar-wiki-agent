@@ -86,3 +86,70 @@ decisions). Model calls to local Ollama count since they are part of the work.
   writing any real code — good plan call either way.
 
 ---
+
+## Phase 2 — LLM client against Ollama (core/llm.rs)
+
+- **Delivered:** OpenAI-compatible client with the two call shapes the agent
+  needs, plus the hand-rolled SSE stream (plan §4.2 / §9.1 decisions):
+  - `LlmClient::complete(messages, tools, tool_choice)` — non-streaming
+    `POST /v1/chat/completions`; canonical request body (model, temperature
+    0.6, top_p 0.95, bearer `"ollama"`), `tool_choice: "required"` forwarding,
+    tool-call parsing into typed structs.
+  - `LlmClient::stream(messages, tools)` → `SseStream: Stream<Item name="Result&#xA;    &lt;StreamChunk, LlmError">>`: line-buffered SSE parser (byte-chunk splits,
+    CRLF, `: keep-alive` comments, `[DONE]` termination).
+  - Error split: `Unreachable {base_url, reason}` vs `Api {status, body}` —
+    both carry readable text for the eventual UI event.
+  - Wire types fixed in `messages.rs`: `ToolCall`/`ToolCallFunction` with the
+    **nested** `function` object (OpenAI shape), `arguments` kept as raw JSON
+    *string* (plan §6 risk 2: parse only after full assembly).
+  - 9 `cargo test --lib` tests, all green:
+    - canonical request body asserted byte-for-byte (messages/temperature/
+      top_p/stream), bearer header;
+    - tool_choice forwarding + tool-call parse (the evaluator call);
+    - 400 API error surfaced verbatim; connection-refused → `Unreachable`;
+    - SSE: text chunk reassembly, fragment-split `tool_calls` arguments pass
+      through raw, keep-alive/CRLF tolerance, malformed `data:` → clean error;
+    - `[DONE]` ends the stream.
+  - Live sanity check against real Ollama (`examples/live_chat.rs`, manual):
+    non-streaming answer + 34-chunk SSE stream both OK end-to-end.
+- **Issues hit & fixed**
+  1. **wiremock 0.6.5 API differs from what I knew**: `MockBuilder.to(server)`
+     and `.respond(…)` don't exist here — it's `.mount(server).await` and
+     `.respond_with(…)`. Discovered only via `cargo test` + reading the
+     vendored source. Two naming fixes. *(Ecosystem drift; Python has no
+     equivalent since the reference uses plain mocks/patching.)*
+  2. **`reqwest::ByteStream` is not a public type in reqwest 0.12** — I held
+     the SSE body as an opaque `impl Stream`; fix: boxed it
+     (`futures_util::StreamExt::boxed()`) and named the element type with a
+     new direct dep `bytes = "1"`. One-line structural fix + Cargo.toml.
+  3. **`StreamExt` trait not in scope** for `.boxed()` — added the import
+     (plain Rust hygiene, compiler pointed at it).
+  4. **ToolCall wire shape** — first draft put `name`/`arguments` top-level;
+     the OpenAI wire nests them under `function`. Would have broken the moment
+     an assistant tool-call message was echoed back in the loop. Fixed before
+     any tests, then covered by the round-trip tests above.
+  5. **My own test data was invalid JSON in 3 of the 3 new stream tests**
+     (mismatched braces / wrong escape depth in hand-written SSE payloads,
+     incl. one where the *parser correctly rejected* my malformed payload —
+     the parser was right, my data wrong). Each caught by the test itself;
+     root cause: hand-writing nested JSON escapes inside raw strings is
+     error-prone. Kept as a note for Phase 6 A/B tooling (generate fixtures
+     programmatically where possible).
+  6. **Idle-timeout turn cuts** (session-level): two `write`/`bash` turns died
+     at the 300 s idle limit mid-phase (apparently while the LLM was quiet for
+     a long stretch). Not an app issue — but it meant a few `cat >>` appends
+     landed in pieces and one stray `}` had to be restored; all caught by
+     `cargo` on the next run. *Process friction, not a language cost; noted so
+     it's not misattributed to Rust.*
+- **Time taken:** ~1.5 h active (client impl + 2 test-writing rounds + wiremock
+  API fix + live check + 2 session-restart interruptions).
+- **Difficulty read:** moderate, and mostly *self-inflicted* (test-fixture
+  JSON, unfamiliar crates-API versions). The language itself was a steady
+  uphill: async trait impl (`Stream::poll_next`) is more code than Python's
+  `yield`, but the compiler caught every shape error before runtime. The
+  hand-rolled SSE parser (~120 lines + tests) is now the most valuable
+  non-obvious piece of the port and it's fully unit-tested — the biggest
+  Phase 2 risk (plan §6 risk 2) is retired with tests, matching the plan's
+  intent.
+
+---

@@ -10,13 +10,13 @@ Replace the Python app (Streamlit UI + LangGraph ReAct agent + Ollama/LangChain
 stack) with a **Wails 2 desktop application**:
 
 ```
-React 19 + TypeScript (Vite)         ── Wails IPC (Go methods + events) ──        Go core (stdlib)          ── HTTPS ──
-┌────────────────────────────┐       (bind + runtime EventsOn)      ┌──────────────────────────┐      ┌───────────────────────┐
-│ chat UI (dark, EN/DE)      │ ───────────────────────────────────▶ │ evaluator / ReAct loop   │ ────▶ │ Ollama (OpenAI-compat.│
-│ composer, status cue,      │ ◀─────────────────────────────────── │ tools: wiki search/scrape│      │ localhost:11434/v1    │
-│ suggestions, i18n          │    AgentEvent stream (status/token/  └──────────────────────────┘      │ Elasticsearch +        │
-└────────────────────────────┘    done/error), streaming answer                                         │ wiki.instar.com scraping│
-                                                                                                          └───────────────────────┘
+React 19 + TypeScript (Vite)    ─ Wails IPC (Go methods + events) ──       Go core (stdlib)                   ── HTTPS ──
+┌────────────────────────────┐       (bind + runtime EventsOn)       ┌──────────────────────────┐        ┌──────────────────────────┐
+│ chat UI (dark, EN/DE)      │ ───────────────────────────────────▶ │ evaluator / ReAct loop   │ ────▶ │ Ollama (OpenAI-compat.   │
+│ composer, status cue,      │ ◀─────────────────────────────────── │ tools: wiki search/scrape│        │ localhost:11434/v1       │
+│ suggestions, i18n          │    AgentEvent stream (status/token/   └──────────────────────────┘        │ Elasticsearch +          │
+└────────────────────────────┘    done/error), streaming answer                                          │ wiki.instar.com scraping │
+                                                                                                         └──────────────────────────┘
 ```
 
 - **Keep ALL functionality** of the current app (inventory in §3): evaluator
@@ -518,14 +518,3 @@ The Go/Wails app is "done" when, with Ollama running:
 The parity target (§3), event protocol (§4.3) and acceptance bar (§9) are the
 same in both tracks, so either deliverable can be chosen against the *same*
 checklist.
-
-
-
-
-
-
-
-
-
-
-
