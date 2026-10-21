@@ -1,0 +1,19 @@
+//! The Tauri-free agent core (port of `src/instar_wiki_agent/agent.py`).
+//!
+//! Design rule (rust_migration.md §4.1): **none of these modules import
+//! `tauri`** — the engine is pure Rust (tokio + reqwest + scraper) so it can
+//! be unit-tested against a mock LLM server, and the Tauri layer stays a thin
+//! shell of `#[tauri::command]` wrappers over [`agent::run_stream`].
+
+pub mod agent;
+pub mod config;
+pub mod events;
+pub mod llm;
+pub mod messages;
+pub mod tools;
+
+pub use agent::{Agent, AgentState, EventSink, VecSink};
+pub use events::{AgentEvent, StatusKind};
+pub use llm::{LlmClient, LlmError};
+pub use messages::{Message, Role, ToolCall};
+pub use tools::{ScrapeTool, SearchTool};

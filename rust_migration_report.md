@@ -35,3 +35,54 @@ decisions). Model calls to local Ollama count since they are part of the work.
 - **Difficulty read:** trivial; everything the plan assumed is present.
 
 ---
+
+## Phase 1 — Design decisions & skeleton
+
+- **Done**
+  - Decision gate (plan §5.1 step 1) executed and recorded in
+    `rust_migration.md` §9: `langgraph` (0.2.5, stagnant since 2026-07-01) and
+    `langchainrust` (0.27.0, active) both assessed against the three hard
+    requirements; **hand-rolled ReAct loop** chosen (default from the plan).
+    SSE parsing hand-rolled in `llm.rs` too.
+  - Crate set pinned in `src-tauri/Cargo.toml` (reqwest 0.12 +rustls-tls/stream,
+    tokio, futures-util, percent-encoding, scraper 0.27, thiserror; dev: wiremock).
+  - `core/` skeleton landed: `config.rs` (all constants verbatim from agent.py),
+    `events.rs` + wire-shape serde test, `messages.rs` (Message/Role/ToolCall),
+    `tools.rs` (SearchTool/ScrapeTool with model-visible schemas frozen, invoke
+    stubs), `llm.rs` (LlmClient + Stream* wire types + LlmError), `agent.rs`
+    (AgentState/Agent/EventSink/VecSink boundary). No Tauri import in core.
+  - IPC contract frozen in `src/agent.ts` (`AgentEvent`, `streamAsk`).
+- **Issues hit & fixed**
+  1. **Rust has no adjacent string-literal concatenation (C/Python idiom).**
+     `agent.py`'s multi-line prompt constants (and most long prompts) use
+     adjacent string literals; the Rust port of that idiom fails to parse
+     (`expected `;``). Fix: `concat!(…)` for `const &str`. *Language-specific
+     gotcha — systematic across the codebase (every prompt string).*
+  2. **Derives must be explicit for every composite used in a `#[derive(Debug,
+     Clone)]` struct** — `AgentState` holding `SearchTool` failed until
+     `Debug`/`Clone` derived on `SearchTool`/`ScrapeTool`. Rust's expected
+     strictness; 2 fix iterations.
+  3. **Stub bodies referencing not-yet-existing symbols** (`unimplemented!`
+     format strings with `{…}` captures, leftover placeholder `let _ = …`
+     lines) — compiler caught all; fixed with static strings (1 iteration).
+  4. **My own test assertion was semantically wrong**: I asserted an `error`
+     event `carries_text()`; by protocol the error payload is a *description*,
+     distinct from display answer text (`token`/`done`). Fixed the assertion,
+     kept the API — the test caught a real ambiguity in the contract and I
+     made the distinction explicit.
+  5. **Tauri JS `Channel` API** is `channel.onmessage = cb` (property
+     setter), not `channel.onMessage(cb)` as I first wrote from convention —
+     `tsc` flagged in the first build; one-line fix.
+- **Environment friction (not a language cost):** the DSH file sandbox is
+  workspace-write-only; `cargo` needs `~/.cargo/registry` for new crates, so
+  each new `cargo` invocation that downloads anything needs one-sentence
+  sandbox escalation (3x this phase). Same for `npm install` (later phases).
+- **Time taken:** ~45 min active work (decision research, 2 `cargo check`
+  fix rounds, 1 test fix round, TS contract + build). Excluded: the ~12 h
+  network-outage gap (router restart) between check runs.
+- **Difficulty read:** easy. The friction is "language strictness" (no string
+  concat, explicit derives) — predictable and compiler-guided. The hand-roll
+  decision removes the riskiest dependency class (agent framework) before
+  writing any real code — good plan call either way.
+
+---

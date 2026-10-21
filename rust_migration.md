@@ -441,3 +441,34 @@ The Rust/Tauri app is "done" when, with Ollama running:
 - [ ] `tauri build` produces an installable bundle for the target platform
       that runs without Node/Python installed.
 - [ ] README documents build, run, and test for the Rust app.
+
+## 9. Phase 1 decision notes (appended during execution, 2026-10-20)
+
+### 9.1 Framework decision gate → **hand-rolled ReAct loop**
+
+Checked live crate status (crates.io API):
+
+| Crate | Latest | Last activity | Assessment vs. our 3 hard requirements |
+|---|---|---|---|
+| `langgraph` (Onelevenvy fork) | 0.2.5 | 2026-07-01 (stale ~4 months) | Rust port of LangGraph; we use none of its value-adds (persistence, interrupts, parallelism). (b)/(c) unverified for Ollama SSE streaming with tool deltas. |
+| `langchainrust` | 0.27.0 | 2026-10-11 (active) | General LangChain port; openai-compatible provider exists, but SSE `chat/completions` streaming with `tool_calls` chunk reassembly and `tool_choice: "required"` structured output are exactly the risky bits we would inherit, not own. |
+| plain `reqwest` + hand-rolled loop | — | — | The whole graph is 3 node calls + 1 conditional edge; the SSE/`tool_calls` reassembly is ~150 lines we can mock-test deterministically. **Chosen.** |
+
+Decision: hand-roll the loop in `core/agent.rs`, drive Ollama with plain
+`POST /v1/chat/completions` (non-streaming for the evaluator, SSE for the
+agent step). Crates for HTML: **`scraper`** (+ `html5ever` transitively) — its
+tree iterator matches the Python `HTMLParser` walk (skip-tag subtrees dropped,
+text nodes collected), and it is the de-facto standard. SSE parsing is
+**hand-rolled** (line state machine in `llm.rs`) to avoid an extra dependency —
+the plan's recommended default, and it keeps the chunk-fragment edge cases
+visible in unit tests.
+
+### 9.2 Pinned crate set (Phase 1 step 2)
+
+- `reqwest 0.12` — `json`, `stream`, `rustls-tls` (default features off)
+- `tokio 1` — `rt-multi-thread`, `macros`, `sync`, `time`
+- `futures-util 0.3` — `StreamExt` for consuming `bytes_stream()`
+- `percent-encoding 2` — mirror `urllib.parse.quote` behavior for the ES `?q=`
+- `scraper 0.2x` — DOM walk for the text extractor
+- `thiserror 2` — typed errors
+- dev: `wiremock 0.6`
