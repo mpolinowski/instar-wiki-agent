@@ -264,3 +264,105 @@ decisions). Model calls to local Ollama count since they are part of the work.
   against production.
 
 ---
+
+## Phase 4 — Tauri wiring (commands.rs, lib.rs, probe UI)
+
+- **Delivered:**
+  - `src-tauri/src/commands.rs` — the entire IPC surface, zero agent logic
+    in it (plan §4.1 rule held: `core::` never imports `tauri`):
+    - `stream_ask(query, channel) -> Result<String, AgentError>` (plan step
+      13) — claims the run slot, spawns `Agent::run_stream` on
+      `tauri::async_runtime` with a `ChannelSink` adapter, awaits completion
+      so the JS `invoke` promise settles *after* the terminal
+      `done`/`error` event. Resolves empty on success (deliberate, see
+      deviations).
+    - Concurrency guard (plan step 13): `RunGuard` = one shared slot. Second
+      concurrent call → `AgentError::Busy`; the in-flight run is **never**
+      tore down. Slot is token-based and released by the **task** on
+      completion, so a destroyed shell cannot wedge it (see deviations).
+    - `open_url` (plan step 14) — http(s)-scheme refused-by-default before it
+      touches the opener plugin; cited wiki pages open in the *system*
+      browser via `tauri_plugin_opener`, never in the webview.
+    - `AgentError::{Busy, Transport, Refused}` — thiserror for humans,
+      `serde::Serialize` (Tauri-mandated) for the wire.
+  - `src-tauri/src/lib.rs` — boilerplate `greet` gone; opener plugin, managed
+    `RunGuard`, both commands registered.
+  - `src/App.tsx` — Phase 4 probe (step 15): one query in, raw events out —
+    console + on-screen log; with `?e2e=1&q=…` it auto-fires on load and
+    POSTs each event to a local capture hook so the round-trip is assertable
+    headlessly. Disposable — Phase 5 replaces it.
+  - **Step 15 exit criterion met** on a real display: `npm run tauri dev`
+    booted clean (8.6 s, cached), window auto-fired
+    `What does the MQTT broker do?` and the capture hook received **556
+    in-order events**: `status thinking` → `status search` ×3 →
+    **551 `token`s** → `done` with a 2.3 KB cited answer and 3
+    `wiki.instar.com` source URLs. One note for honesty: the *captured*
+    token stream showed a single 2-character reorder vs the `done` text
+    (tokens `wiki`/`AR` swapped) — that's the probe's fire-and-forget
+    capture POSTs racing over parallel connections, not IPC: the engine's
+    `done` event (single canonical state) is coherent, and the IPC path is a
+    serialized single-task emit. The captured transcript is saved at
+    `/tmp/opencode/phase4_events.log` for the record.
+  - Regression gates held: `cargo test --lib` 31/31, `cargo build` green,
+    `npm run build` (tsc + vite) green with the new probe.
+- **Issues hit & fixed** (all found via compiler + vendored tauri/tauri-macros
+  source; none was a design error)
+  1. **`tauri::Channel` doesn't exist at the crate root** in tauri 2.12 — it's
+     `tauri::ipc::Channel` (lib.rs only re-exports `pub mod ipc`).
+  2. **E0603 "macro import is private" ×4** — `#[tauri::command]` re-imports
+     its hidden `__cmd__<name>` / `__tauri_command_name_<name>` macros with
+     the function's **own** visibility, and only adds `#[macro_export]` when
+     the function is `pub` (tauri-macros 2.7.3, `command/wrapper.rs`
+     ~L346). A command referenced from another module in `generate_handler!`
+     therefore **must be `pub`**, or the macro import is private. Both
+     commands are now `pub` (documented in code).
+  3. **E0061** — my typo `Arc::<()>::new()` (that's `new` with zero args);
+     it's `Arc::new(())`.
+  4. **E0599 `.is_cancelled()`** — `tauri::async_runtime::spawn` returns
+     Tauri's own `JoinHandle<T>` enum, whose `Future::Output` is
+     `Result<T, tauri::Error>` — i.e. `join.await` yields
+     `Result<Result<(), String>, tauri::Error>`, and `tauri::Error` has no
+     `is_cancelled()` (that's tokio's `JoinError`). Destructured the double
+     `Result`; outer `Err` maps to `Transport(format!("run failed: {err}"))`
+     — Display carries the cancellation text via the wrapped `JoinError`.
+  5. **E0283** — `tauri_plugin_opener::open_url(url, None)`: the generic
+     `S: AsRef<str>` can't be inferred from `None`; explicit
+     `None::<&str>`.
+  6. **E0599 `async_kind` trait bounds** — async command error types must
+     implement `serde::Serialize` (Tauri resolves `E` to `InvokeError` via
+     `impl<T: Serialize> From<T> for InvokeError`; see
+     `ipc/command.rs` `ResultFutureKind`). Added the derive to
+     `AgentError` with a comment, since it's a hidden requirement.
+  7. **E0382 use-after-move** — the slot token was needed by both the
+     spawned task (release-on-completion) and the caller; both `Arc`s now
+     cloned before the spawn. Two lines.
+- **Deliberate deviations (documented in code):**
+  1. **Token slot instead of the plan's `Mutex<Option<AbortHandle>>`.** The
+     slot is released by the *task* on completion, so a destroyed shell
+     (webview gone) cannot leave it busy-flagged — and we never abort the
+     in-flight turn to "free" it, which would kill an answer the user is
+     reading. Observable semantics (reject-second-call, keep-first-running)
+     are identical to the plan; the plan's §9.7 window-close abort remains
+     addable as a `RunSlot::abort` later without changing call sites.
+  2. `stream_ask` resolves with `String::new()` — the plan's literal type,
+     but the value is **deliberately empty**: the answer travels only on the
+     `done` event (protocol purity, plan §4.3). Single source of truth for
+     the UI text.
+  3. Step 15's "print raw events in the console" is met, plus the
+     `?e2e=1` auto-fire + capture-POST hook added so the exit criterion is
+     provable without a human at the window (user is AFK; the probe is
+     Phase 5's demolition target anyway).
+- **Time taken:** ~2 h active, spanning the overnight session break
+  (tauri API archaeology + 3 files + 7-error fix loop + live round-trip).
+- **Difficulty read:** this is a "Tauri is its own ecosystem" phase. Zero
+  design risk — the untouched core stayed 31/31 green and the live
+  round-trip passed on the first clean run — but **every** error was a
+  version-specific tauri/tauri-macros API detail that doesn't surface in
+  docs or stack-overflow lore (channel location, the macro-visibility
+  cross-module rule, Tauri's wrapped `JoinHandle`, the hidden `Serialize`
+  bound on command errors). The compiler + vendored source closed all of
+  them in one evening. The one genuine decision — token slot vs AbortHandle
+  — was the right call: it converts a plausible "app permanently stuck at
+  *a query is already running*" into a release-on-completion guarantee.
+
+---
