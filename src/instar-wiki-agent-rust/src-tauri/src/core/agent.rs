@@ -6,14 +6,44 @@
 //! evaluator ──▶ loop { agent-step; if tool_calls { tool-step; continue } break }
 //! ```
 //!
-//! Phase 3 implements `run_stream` (events.rs protocol) and the evaluator;
-//! Phase 1 freezes the state shape and the sender boundary the Tauri shell
-//! (commands.rs) will plug its `Channel` into.
+//! Python mapping (agent.py):
+//!
+//! * `run_evaluator` ← `evaluator_node` (structured output via the
+//!   `set_language` tool + `tool_choice: "required"`; derived endpoints)
+//! * `agent_step`    ← `agent_node` (one streamed call, fresh system prompt,
+//!   per-invocation tool schemas, chunks aggregated back to one message)
+//! * `run_tool`      ← `tool_node` (one ToolMessage per call, echoing
+//!   `tool_call_id`; failures returned to the model, loop keeps going)
+//! * `run_loop`      ← the loop node + `route_after_agent` conditional edge
+//! * `run_stream`    ← the public `stream_query` event protocol
+//!
+//! `run_evaluator` / `run_loop` are exposed deliberately: like LangGraph's
+//! nodes, each works on explicit state, so tests can drive the loop with
+//! pre-decided endpoints (mock ES/wiki servers) instead of a live LLM.
 
-use crate::core::events::AgentEvent;
-use crate::core::llm::LlmClient;
-use crate::core::messages::Message;
-use crate::core::tools::SearchTool;
+use futures_util::StreamExt;
+use serde_json::{json, Value};
+
+use crate::core::config;
+use crate::core::events::{AgentEvent, StatusKind};
+use crate::core::llm::{LlmClient, LlmError};
+use crate::core::messages::{Message, Role, ToolCall, ToolCallFunction};
+use crate::core::tools::{ScrapeTool, SearchTool, TOOL_CALL_FAILED_PREFIX, TOOL_NOT_FOUND_PREFIX};
+
+/// The evaluator's decision — the language is the single source of truth and
+/// the wiki endpoints derive from it (§4.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Evaluation {
+    pub german: bool,
+    pub wiki_base: String,
+    pub wiki_api: String,
+}
+
+/// How many times the evaluator re-asks before falling back. The local model
+/// occasionally omits the tool call entirely (documented quirk, Phase 0
+/// report) — retrying is cheap; the final fallback (English endpoints, the
+/// Python "else" branch) keeps the turn alive instead of crashing.
+const EVALUATOR_MAX_ATTEMPTS: u32 = 3;
 
 /// Event sink the engine pushes to as it runs. Sync on purpose: the Tauri
 /// `Channel` send and a test `Vec`/`mpsc` send are both sync. A `None -> err`
@@ -37,7 +67,7 @@ impl EventSink for VecSink {
 }
 
 /// The shared graph state — LangGraph's `graph_schema` + message accumulation
-/// in one struct (phase 3 mutates `messages` as the loop progresses).
+/// in one struct (the loop mutates `messages` as it progresses).
 #[derive(Debug, Clone)]
 pub struct AgentState {
     /// The raw user question (kept for the evaluator + prompt parity).
@@ -78,9 +108,821 @@ impl Agent {
 
     /// Entry point for one `stream_query(query)` turn: yields the full event
     /// protocol — `status*` → `token*` → `done` | `error` — exactly like the
-    /// Python API (plan §3.1.7). Phase 3 implements it.
-    pub async fn run_stream<S: EventSink>(&self, state: AgentState, sink: &mut S) -> Result<(), String> {
-        let _ = (state, sink);
-        unimplemented!("Phase 3: evaluator → ReAct loop → tools, per plan §3.1")
+    /// Python API (plan §3.1.7).
+    ///
+    /// `Ok(())` is returned even on a failed turn: the failure is delivered
+    /// as the terminal `error` *event*, mirroring Python's generator, which
+    /// yields `("error", …)` instead of raising.
+    pub async fn run_stream<S: EventSink>(&self, mut state: AgentState, sink: &mut S) -> Result<(), String> {
+        if !emit(sink, AgentEvent::Status { code: StatusKind::Thinking })? {
+            return Ok(()); // sink is gone — abort
+        }
+
+        // Runs exactly once, before the loop; invisible to the event stream
+        // (parity: only agent-node events are surfaced).
+        let evaluation = match self.run_evaluator(&state.query).await {
+            Ok(ev) => ev,
+            Err(e) => {
+                let _ = emit(sink, AgentEvent::Error { text: e.to_string() });
+                return Ok(());
+            }
+        };
+        // The derived endpoints + language are the state for all later steps.
+        state.german = evaluation.german;
+        state.search = SearchTool::new(evaluation.wiki_api, evaluation.wiki_base);
+
+        match self.run_loop(&mut state, sink).await {
+            Ok(full) => {
+                let _ = emit(sink, AgentEvent::Done { text: full });
+            }
+            Err(desc) => {
+                let _ = emit(sink, AgentEvent::Error { text: desc });
+            }
+        }
+        Ok(())
+    }
+
+    /// `evaluator_node` — detect the query's language via a forced tool call.
+    ///
+    /// Uses tool calling + `tool_choice: "required"` (exactly what the Phase 0
+    /// live check verified against local Ollama) instead of the Python
+    /// `with_structured_output` wrapper — same mechanism underneath.
+    ///
+    /// Failure modes:
+    /// * transport/API error → returned as `Err` **immediately** (parity: the
+    ///   Python chain propagates the exception → `("error", …)`);
+    /// * the model returns no usable tool call (known non-determinism of
+    ///   `qwen3.8:latest`) → retried up to `EVALUATOR_MAX_ATTEMPTS` times,
+    ///   then the English endpoints (the Python `else` branch) — a documented
+    ///   deviation: Python crashes with an `AttributeError` here (Phase 0
+    ///   report issue 1).
+    pub async fn run_evaluator(&self, query: &str) -> Result<Evaluation, LlmError> {
+        let tools = vec![evaluator_tool_schema()];
+        let messages = vec![Message::system(config::EVALUATOR_SYSTEM_PROMPT), Message::user(query)];
+
+        let mut transport_err: Option<LlmError> = None;
+        for _ in 0..EVALUATOR_MAX_ATTEMPTS {
+            match self.llm.complete(&messages, Some(tools.clone()), Some("required")).await {
+                Ok(result) => {
+                    for call in &result.tool_calls {
+                        if call.name != "set_language" {
+                            continue;
+                        }
+                        let Ok(args) = serde_json::from_str::<Value>(&call.arguments) else {
+                            continue;
+                        };
+                        if let Some(german) = parse_language_decision(&args) {
+                            let (wiki_base, wiki_api) = config::endpoints_for_german(german);
+                            return Ok(Evaluation { german, wiki_base, wiki_api });
+                        }
+                    }
+                    // No usable decision on this attempt — re-ask.
+                }
+                Err(e) => {
+                    transport_err = Some(e);
+                    break;
+                }
+            }
+        }
+
+        if let Some(e) = transport_err {
+            return Err(e);
+        }
+        let (wiki_base, wiki_api) = config::endpoints_for_german(false);
+        Ok(Evaluation { german: false, wiki_base, wiki_api })
+    }
+
+    /// The ReAct loop — `agent_node` + `tool_node` + `route_after_agent`.
+    /// Returns the accumulated answer text (the `done` payload). A transport
+    /// failure mid-loop is returned as `Err` (the caller turns it into the
+    /// `error` event); tool-level failures are *not* errors — they are
+    /// returned to the model as strings, exactly like Python's `tool_node`.
+    pub async fn run_loop<S: EventSink>(&self, state: &mut AgentState, sink: &mut S) -> Result<String, String> {
+        let mut full = String::new();
+        loop {
+            let message = self.agent_step(state, sink, &mut full).await?;
+            state.messages.push(message);
+
+            let Some(calls) = state.messages.last().and_then(|m| m.tool_calls.clone()) else {
+                return Ok(full); // route_after_agent → END
+            };
+            for call in calls {
+                let output = self.run_tool(state, &call).await;
+                // One ToolMessage per call, echoing its tool_call_id (§4.3).
+                state.messages.push(Message::tool(&call.function.name, &call.id, output));
+            }
+        }
+    }
+
+    /// `agent_node` — one streamed model call. Visible text chunks become
+    /// `token` events; chunks that look like tool decisions (no text) become
+    /// `search` status events — the exact `_chunk_looks_like_tool_decision`
+    /// rule. The stream is aggregated back into a single assistant message
+    /// for state (parity with `_aggregate`).
+    async fn agent_step<S: EventSink>(
+        &self,
+        state: &AgentState,
+        sink: &mut S,
+        full: &mut String,
+    ) -> Result<Message, String> {
+        // Fresh system prompt per call (parity with `_system_prompt(state)`).
+        let mut messages = Vec::with_capacity(state.messages.len() + 1);
+        messages.push(Message::system(config::system_prompt(state.german)));
+        messages.extend(state.messages.iter().cloned());
+        // Per-invocation tool binding (§4.3): the search tool carries the
+        // evaluator's endpoints; the schemas shown to the model never do.
+        let tools = vec![SearchTool::schema(), ScrapeTool::schema()];
+
+        let mut stream = self
+            .llm
+            .stream(&messages, Some(tools))
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let mut content = String::new();
+        let mut fragments: Vec<Option<ToolCallFragment>> = Vec::new();
+        while let Some(item) = stream.next().await {
+            let chunk = match item {
+                Ok(c) => c,
+                Err(e) => return Err(e.to_string()),
+            };
+            let Some(choice) = chunk.choices.into_iter().next() else {
+                continue;
+            };
+            let delta = choice.delta;
+
+            let text = delta.content.as_ref().and_then(Value::as_str).map(str::to_owned);
+            let tool_calls = delta.tool_calls.unwrap_or_default();
+
+            // Visible answer text → token event + accumulation in the message
+            // (`content`) and in the run's `done` payload (`full`).
+            if let Some(ref t) = text {
+                if !t.is_empty() {
+                    if !emit(sink, AgentEvent::Token { text: t.clone() })? {
+                        return Err("event sink closed".to_owned());
+                    }
+                    content.push_str(t);
+                    full.push_str(t);
+                }
+            }
+
+            // Reassemble tool-call fragments by index (risk 2: argument JSON
+            // arrives as string fragments across deltas; parsed only after
+            // the stream is fully assembled).
+            for tc in &tool_calls {
+                let idx = tc.index.unwrap_or(0) as usize;
+                while fragments.len() <= idx {
+                    fragments.push(None);
+                }
+                let slot = fragments[idx].get_or_insert_default();
+                if let Some(id) = &tc.id {
+                    slot.id = id.clone();
+                }
+                let f = match &tc.function {
+                    Some(f) => f,
+                    None => continue,
+                };
+                if let Some(name) = &f.name {
+                    slot.name.push_str(name);
+                }
+                if let Some(args) = &f.arguments {
+                    slot.args.push_str(args);
+                }
+            }
+
+            // `("status", "search")` for tool-decision chunks with no text —
+            // exactly `_chunk_looks_like_tool_decision(msg) and not _chunk_text(msg)`.
+            if !tool_calls.is_empty() && text.is_none_or(|t| t.is_empty()) {
+                if !emit(sink, AgentEvent::Status { code: StatusKind::Search })? {
+                    return Err("event sink closed".to_owned());
+                }
+            }
+        }
+
+        let calls: Vec<ToolCall> = fragments
+            .into_iter()
+            .flatten()
+            .map(|f| ToolCall {
+                id: f.id,
+                call_type: Some("function".to_owned()),
+                function: ToolCallFunction {
+                    name: f.name,
+                    arguments: if f.args.is_empty() { "{}".to_owned() } else { f.args },
+                },
+            })
+            .collect();
+
+        if calls.is_empty() {
+            Ok(Message::assistant(content))
+        } else {
+            // Echoed back to the model: content is optional on a tool-call
+            // decision (an empty one serializes as null).
+            Ok(Message {
+                role: Role::Assistant,
+                content: if content.is_empty() { None } else { Some(content) },
+                tool_calls: Some(calls),
+                tool_call_id: None,
+                name: None,
+            })
+        }
+    }
+
+    /// `tool_node` — dispatch one tool call. Tool-level failures come back as
+    /// the exact Python error strings and do NOT end the run: they are
+    /// delivered to the model as the call's result (loop keeps going).
+    async fn run_tool(&self, state: &AgentState, call: &ToolCall) -> String {
+        // The model's arguments is a JSON object string (raw, per risk 2).
+        // Invalid JSON → `Tool call failed: …` (parity: LangChain's parsed
+        // `dict(args)` raises inside `tool_node`'s try/except).
+        let arguments: Value = match serde_json::from_str::<Value>(&call.function.arguments) {
+            Ok(v) if v.is_object() => v,
+            Ok(_) => return format!("{TOOL_CALL_FAILED_PREFIX}arguments must be a JSON object"),
+            Err(e) => return format!("{TOOL_CALL_FAILED_PREFIX}{e}"),
+        };
+
+        match call.function.name.as_str() {
+            "search_instar_wiki" => match arguments.get("query").and_then(Value::as_str) {
+                Some(_) => state.search.invoke(&arguments).await,
+                None => format!("{TOOL_CALL_FAILED_PREFIX}missing 'query' argument"),
+            },
+            "scrape_wiki_page" => match arguments.get("url").and_then(Value::as_str) {
+                Some(url) => ScrapeTool::invoke(url).await,
+                None => format!("{TOOL_CALL_FAILED_PREFIX}missing 'url' argument"),
+            },
+            other => format!("{TOOL_NOT_FOUND_PREFIX}{other}"),
+        }
+    }
+}
+
+/// One partially-assembled streamed tool call, keyed by the delta `index`.
+#[derive(Debug, Default)]
+struct ToolCallFragment {
+    id: String,
+    name: String,
+    args: String,
+}
+
+/// `set_language` tool schema — the evaluator's structured output. Tool
+/// calling is the mechanism the Phase 0 live check verified against local
+/// Ollama; the Python `model_schema.language` field maps to the `language`
+/// property (its description, adapted to the wire values; the `wiki_base` /
+/// `wiki_api` schema fields are derived from the decision, never read back
+/// from the model — §4.3).
+#[must_use]
+fn evaluator_tool_schema() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": "set_language",
+            "description": "Report the language the user's query is being asked in.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "language": {
+                        "type": "string",
+                        "enum": ["de", "en"],
+                        "description": "Return 'de' if the query is in German, 'en' for every other language."
+                    }
+                },
+                "required": ["language"]
+            }
+        }
+    })
+}
+
+/// Map the tool argument back to the language decision. Tolerant of both the
+/// wire values (`de` / `en`) and the Python `model_schema` enum words
+/// (`"German language"` / `"English language"`) — the model has been seen to
+/// drift between them; anything else is treated as "no decision this attempt"
+/// (retried, see `run_evaluator`).
+#[must_use]
+fn parse_language_decision(args: &Value) -> Option<bool> {
+    let lang = args.get("language")?.as_str()?.to_ascii_lowercase();
+    match lang.as_str() {
+        "de" | "german" | "german language" => Some(true),
+        "en" | "english" | "english language" => Some(false),
+        _ => None,
+    }
+}
+
+/// Push an event, propagating sink failure. `Ok(false)` = the run should stop
+/// (the UI is gone); `Ok(true)` = keep going; `Err` on protocol misuse (not
+/// expected for our sinks).
+fn emit<S: EventSink>(sink: &mut S, event: AgentEvent) -> Result<bool, String> {
+    Ok(sink.send(event).is_ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::config::{WIKI_API_DE, WIKI_API_EN, WIKI_BASE_DE, WIKI_BASE_EN};
+    use crate::core::tools::SCRAPE_REFUSAL;
+    use crate::core::AgentEvent as Ev;
+    use serde_json::json;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Match, Mock, MockServer, Request, ResponseTemplate};
+
+    fn client_for(server: &MockServer) -> LlmClient {
+        LlmClient::new(format!("{}/v1", server.uri()), "qwen3.8:latest")
+    }
+
+    /// The one stable discriminator between the evaluator call (non-stream)
+    /// and the agent step (SSE) — `body_json` would demand the full body
+    /// (including both tool schemas), which is exactly what these tests must
+    /// stay decoupled from.
+    struct StreamFlag {
+        stream: bool,
+    }
+
+    impl Match for StreamFlag {
+        fn matches(&self, request: &Request) -> bool {
+            serde_json::from_slice::<Value>(request.body.as_slice())
+                .ok()
+                .and_then(|v| v.get("stream").cloned())
+                .is_some_and(|v| v == json!(self.stream))
+        }
+    }
+
+    fn sse(chunks: &[String]) -> String {
+        let mut body = String::new();
+        for c in chunks {
+            body.push_str(&format!("data: {c}\n\n"));
+        }
+        body.push_str("data: [DONE]\n\n");
+        body
+    }
+
+    /// Evaluator call (non-streaming) that answers `set_language` with
+    /// `language`.
+    async fn mock_evaluator(language: &str, server: &MockServer, times: u64) {
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(StreamFlag { stream: false })
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "choices": [{"message": {"role": "assistant", "content": null,
+                    "tool_calls": [{"id": "eval_1", "type": "function",
+                        "function": {"name": "set_language",
+                                    "arguments": format!("{{\"language\": \"{language}\"}}")}}]}}]
+            })))
+            .up_to_n_times(times)
+            .mount(server)
+            .await;
+    }
+
+    /// Evaluator call with no tool call at all (the known model quirk).
+    async fn mock_evaluator_no_tool_call(server: &MockServer, times: u64) {
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(StreamFlag { stream: false })
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "choices": [{"message": {"role": "assistant", "content": "de"}}]
+            })))
+            .up_to_n_times(times)
+            .mount(server)
+            .await;
+    }
+
+    /// Agent step answering with a tool call, arguments split across two
+    /// SSE deltas (risk-2 reassembly path).
+    async fn mock_tool_decision(server: &MockServer, name: &str, call_id: &str, arg_fragments: &[&str]) {
+        let first = arg_fragments.first().copied().unwrap_or_default();
+        let rest: Vec<&str> = arg_fragments.iter().skip(1).copied().collect();
+        let mut chunks = vec![json!({
+            "choices": [{"delta": {"role": "assistant",
+                "tool_calls": [{"index": 0, "id": call_id, "type": "function",
+                    "function": {"name": name, "arguments": first}}]}}]
+        })
+        .to_string()];
+        for fragment in rest {
+            chunks.push(json!({
+                "choices": [{"delta": {"tool_calls": [{"index": 0,
+                    "function": {"arguments": fragment}}]},"finish_reason": "tool_calls"}]
+            })
+            .to_string());
+        }
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(StreamFlag { stream: true })
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(sse(&chunks)),
+            )
+            .up_to_n_times(1)
+            .mount(server)
+            .await;
+    }
+
+    /// Agent step answering with visible text (one or more token chunks).
+    async fn mock_text_answer(server: &MockServer, chunks: &[&str]) {
+        let mut bodies = vec![];
+        for text in chunks {
+            bodies.push(
+                json!({"choices": [{"delta": {"content": text}}]})
+                    .to_string(),
+            );
+        }
+        bodies.push(
+            json!({"choices": [{"delta": {}, "finish_reason": "stop"}]})
+                .to_string(),
+        );
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(StreamFlag { stream: true })
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(sse(&bodies)),
+            )
+            .up_to_n_times(1)
+            .mount(server)
+            .await;
+    }
+
+    async fn post_bodies(server: &MockServer, stream: bool) -> Vec<Value> {
+        server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|r| serde_json::from_slice::<Value>(r.body.as_slice()).ok())
+            .filter(|b| b.get("stream") == Some(&json!(stream)))
+            .collect()
+    }
+
+    // -- evaluator ---------------------------------------------------------------
+
+    #[tokio::test]
+    async fn evaluator_parses_de_decision_and_forces_the_tool() {
+        let server = MockServer::start().await;
+        mock_evaluator("de", &server, 1).await;
+
+        let agent = Agent::new(client_for(&server));
+        let ev = agent.run_evaluator("Wie richte ich den MQTT-Broker ein?").await.expect("decision");
+        assert_eq!(
+            ev,
+            Evaluation { german: true, wiki_base: WIKI_BASE_DE.to_owned(), wiki_api: WIKI_API_DE.to_owned() }
+        );
+
+        // Request shape: non-stream, tool_choice required, one set_language
+        // tool with the enum + required language property. The request never
+        // exposes the derived endpoints (they are our decision, not the model's).
+        let bodies = post_bodies(&server, false).await;
+        assert_eq!(bodies.len(), 1);
+        let body = &bodies[0];
+        assert_eq!(body["tool_choice"], json!("required"));
+        let tools = body["tools"].as_array().unwrap();
+        assert_eq!(tools[0]["function"]["name"], json!("set_language"));
+        let params = &tools[0]["function"]["parameters"];
+        assert!(params["properties"]["language"]["enum"].as_array().unwrap().iter().any(|v| v == "de"));
+        assert_eq!(params["required"], json!(["language"]));
+        assert_eq!(body["messages"][0]["role"], json!("system"));
+        assert_eq!(body["messages"][1]["content"], json!("Wie richte ich den MQTT-Broker ein?"));
+    }
+
+    #[tokio::test]
+    async fn evaluator_parses_en_decision_into_en_endpoints() {
+        let server = MockServer::start().await;
+        mock_evaluator("en", &server, 1).await;
+
+        let agent = Agent::new(client_for(&server));
+        let ev = agent.run_evaluator("How do I set up the MQTT broker?").await.expect("decision");
+        assert_eq!(
+            ev,
+            Evaluation { german: false, wiki_base: WIKI_BASE_EN.to_owned(), wiki_api: WIKI_API_EN.to_owned() }
+        );
+    }
+
+    #[tokio::test]
+    async fn evaluator_retries_when_the_model_omits_the_tool_call() {
+        let server = MockServer::start().await;
+        mock_evaluator_no_tool_call(&server, 1).await;
+        mock_evaluator("de", &server, 1).await;
+
+        let agent = Agent::new(client_for(&server));
+        let ev = agent.run_evaluator("Wie geht das?").await.expect("decision");
+        assert!(ev.german);
+        // One unusable answer + one good one, no more.
+        assert_eq!(post_bodies(&server, false).await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn evaluator_falls_back_to_english_after_exhausting_attempts() {
+        let server = MockServer::start().await;
+        mock_evaluator_no_tool_call(&server, EVALUATOR_MAX_ATTEMPTS as u64).await;
+
+        let agent = Agent::new(client_for(&server));
+        let ev = agent
+            .run_evaluator("whatever")
+            .await
+            .expect("fallback, not an error");
+        assert!(
+            !ev.german,
+            "fallback must be the Python 'else' branch (English endpoints)"
+        );
+        assert_eq!(ev.wiki_base, WIKI_BASE_EN);
+        assert_eq!(post_bodies(&server, false).await.len(), EVALUATOR_MAX_ATTEMPTS as usize);
+    }
+
+    #[tokio::test]
+    async fn evaluator_transport_error_propagates_without_retry() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(StreamFlag { stream: false })
+            .respond_with(ResponseTemplate::new(400).set_body_json(json!({"error": "boom"})))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let agent = Agent::new(client_for(&server));
+        let err = agent.run_evaluator("hi").await.expect_err("must fail");
+        match err {
+            LlmError::Api { status, .. } => assert_eq!(status, 400),
+            other => panic!("expected Api error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_language_decision_tolerates_python_enum_words() {
+        assert_eq!(parse_language_decision(&json!({"language": "de"})), Some(true));
+        assert_eq!(parse_language_decision(&json!({"language": "en"})), Some(false));
+        assert_eq!(parse_language_decision(&json!({"language": "German language"})), Some(true));
+        assert_eq!(parse_language_decision(&json!({"language": "English language"})), Some(false));
+        assert_eq!(parse_language_decision(&json!({"language": "French language"})), None);
+        assert_eq!(parse_language_decision(&json!({"nope": "de"})), None);
+    }
+
+    // -- run_stream / run_loop scenarios (plan Phase 3 step 12) -------------------
+
+    /// (a) one-step answer through `run_stream`: full protocol + request shapes.
+    #[tokio::test]
+    async fn run_stream_answers_in_one_step_with_exact_event_protocol() {
+        let server = MockServer::start().await;
+        mock_evaluator("de", &server, 1).await;
+        mock_text_answer(&server, &["Hallo", " Welt"]).await;
+
+        let agent = Agent::new(client_for(&server));
+        let mut sink = VecSink::default();
+        agent
+            .run_stream(AgentState::new("Wie richte ich MQTT ein?"), &mut sink)
+            .await
+            .expect("run finished");
+
+        assert_eq!(
+            sink.events,
+            vec![
+                Ev::Status { code: StatusKind::Thinking },
+                Ev::Token { text: "Hallo".into() },
+                Ev::Token { text: " Welt".into() },
+                Ev::Done { text: "Hallo Welt".into() },
+            ]
+        );
+
+        // Fresh per-call system prompt with the decided reply language.
+        let agent_bodies = post_bodies(&server, true).await;
+        assert_eq!(agent_bodies.len(), 1);
+        let body = &agent_bodies[0];
+        let system_prompt = body["messages"][0]["content"].as_str().unwrap();
+        assert!(system_prompt.contains("Always answer in German."));
+        assert!(body["messages"][1]["content"].as_str().unwrap().ends_with("Wie richte ich MQTT ein?"));
+
+        // Both tools exposed, model-visible args limited to query+limit / url —
+        // no wiki endpoints leaked into the schema (§4.3).
+        let tools = body["tools"].as_array().unwrap();
+        let names: Vec<&str> = tools.iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
+        assert_eq!(names, vec!["search_instar_wiki", "scrape_wiki_page"]);
+        let wire = serde_json::to_string(body).unwrap();
+        assert!(!wire.contains("search.instar.wiki"));
+
+        // No evaluator chatter: exactly two LLM calls (evaluator + one step).
+        assert_eq!(server.received_requests().await.unwrap_or_default().len(), 2);
+    }
+
+    /// (b) search → answer: the model's tool call is dispatched to the (mock)
+    /// ES endpoint, its exact result text goes back into `state.messages` as a
+    /// ToolMessage echoing the tool_call_id, and the loop goes back to the model.
+    #[tokio::test]
+    async fn run_loop_searches_then_answers() {
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/es"))
+            .and(wiremock::matchers::query_param("q", "mqtt broker"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "hits": {"hits": [{"_score": 1.5, "_source": {
+                    "title": "MQTT Setup", "description": "Wie man MQTT einrichtet.",
+                    "sublink1": "/mqtt-setup"}}]}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        // Two agent steps, same matchers → first-mounted wins (wiremock), so
+        // the decision mock goes in first with a single use.
+        mock_tool_decision(
+            &server,
+            "search_instar_wiki",
+            "call_9",
+            &[r#"{"query": "mqtt broker", "li"#, r#"mit": 1}"#],
+        )
+        .await;
+        mock_text_answer(&server, &["Antwort: MQTT-Setup."]).await;
+
+        let agent = Agent::new(client_for(&server));
+        let mut state = AgentState::new("Wie richte ich MQTT ein?");
+        state.german = true;
+        state.search = SearchTool::new(
+            format!("{}/es", server.uri()),
+            "https://wiki.instar.com/de",
+        );
+        let mut sink = VecSink::default();
+        let full = agent.run_loop(&mut state, &mut sink).await.expect("loop finished");
+
+        // Two tool-decision chunks (args split) → two search cues, then the token.
+        assert_eq!(
+            sink.events,
+            vec![
+                Ev::Status { code: StatusKind::Search },
+                Ev::Status { code: StatusKind::Search },
+                Ev::Token { text: "Antwort: MQTT-Setup.".into() },
+            ]
+        );
+        assert_eq!(full, "Antwort: MQTT-Setup.");
+
+        // State: user, assistant(tool_calls), tool, assistant(answer) — the
+        // final answer message is part of the state, like Python's channel.
+        let roles: Vec<String> = state.messages.iter().map(|m| format!("{:?}", m.role)).collect();
+        assert_eq!(roles, vec!["User", "Assistant", "Tool", "Assistant"]);
+        let tool_msg = &state.messages[2];
+        assert_eq!(tool_msg.tool_call_id.as_deref(), Some("call_9"));
+        assert_eq!(tool_msg.name.as_deref(), Some("search_instar_wiki"));
+        let expected_hits = serde_json::to_string_pretty(&json!([{
+            "title": "MQTT Setup", "score": 1.5,
+            "description": "Wie man MQTT einrichtet.",
+            "url": "https://wiki.instar.com/de/mqtt-setup"
+        }]))
+        .unwrap();
+        assert_eq!(tool_msg.text(), expected_hits);
+
+        // The reassembled arguments (split across two SSE deltas) parsed fine.
+        let agent_bodies = post_bodies(&server, true).await;
+        assert_eq!(agent_bodies.len(), 2);
+        let step2 = &agent_bodies[1];
+        let tool_msgs: Vec<&Value> = step2["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["role"] == json!("tool"))
+            .collect();
+        assert_eq!(tool_msgs.len(), 1);
+        assert_eq!(tool_msgs[0]["tool_call_id"], json!("call_9"));
+    }
+
+    /// (c) search → scrape(refused) → answer: a failing scrape feeds the exact
+    /// refusal string back to the model, the loop survives, and the model
+    /// still reaches an answer. (A *successful* scrape needs the real
+    /// wiki.instar.com host, which the whitelist mandates — covered by the
+    /// pure extraction tests + the live end-to-end example.)
+    #[tokio::test]
+    async fn run_loop_survives_refused_scrape_and_keeps_going() {
+        let server = MockServer::start().await;
+        mock_tool_decision(
+            &server,
+            "scrape_wiki_page",
+            "call_4",
+            &[r#"{"url": "https://example.com/de/mqtt-setup"}"#],
+        )
+        .await;
+        mock_text_answer(&server, &["Die Seite beschreibt MQTT."]).await;
+
+        let agent = Agent::new(client_for(&server));
+        let mut state = AgentState::new("Erzähl mir über MQTT");
+        state.german = true;
+        state.search = SearchTool::new(format!("{}/es", server.uri()), WIKI_BASE_DE);
+        let mut sink = VecSink::default();
+        let full = agent.run_loop(&mut state, &mut sink).await.expect("loop finished");
+        assert_eq!(full, "Die Seite beschreibt MQTT.");
+
+        // Off-whitelist URL (example.com) → the tool never reaches the
+        // network; the exact refusal string reaches the model, echoed id.
+        let tool_msg = state
+            .messages
+            .iter()
+            .find(|m| m.role == Role::Tool)
+            .expect("a tool message exists");
+        assert_eq!(tool_msg.text(), SCRAPE_REFUSAL);
+        assert_eq!(tool_msg.tool_call_id.as_deref(), Some("call_4"));
+    }
+
+    /// (d) tool error keeps the loop alive: "No wiki pages found for: …" is
+    /// delivered to the model as the tool result, the answer still completes.
+    #[tokio::test]
+    async fn run_loop_delivers_no_pages_error_to_model_and_completes() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/es"))
+            .and(wiremock::matchers::query_param("q", "zzz unbekannt"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"hits": {"hits": []}})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        mock_tool_decision(&server, "search_instar_wiki", "call_7", &[r#"{"query": "zzz unbekannt"}"#])
+            .await;
+        mock_text_answer(&server, &["Da gibt es nichts dazu."]).await;
+
+        let agent = Agent::new(client_for(&server));
+        let mut state = AgentState::new("zzz unbekannt");
+        state.german = true;
+        state.search = SearchTool::new(format!("{}/es", server.uri()), WIKI_BASE_DE);
+        let mut sink = VecSink::default();
+        let full = agent.run_loop(&mut state, &mut sink).await.expect("loop finished");
+        assert_eq!(full, "Da gibt es nichts dazu.");
+
+        let tool_msg = state.messages.iter().find(|m| m.role == Role::Tool).unwrap();
+        assert_eq!(tool_msg.text(), "No wiki pages found for: zzz unbekannt");
+    }
+
+    /// Unknown tool name → exact `Tool not found: …` string to the model.
+    #[tokio::test]
+    async fn run_loop_unknown_tool_name_yields_not_found() {
+        let server = MockServer::start().await;
+        mock_tool_decision(&server, "scrape_everything", "call_x", &[r#"{"url": "https://wiki.instar.com/de/x"}"#])
+            .await;
+        mock_text_answer(&server, &["Ok."]).await;
+
+        let agent = Agent::new(client_for(&server));
+        let mut state = AgentState::new("test");
+        state.german = true;
+        state.search = SearchTool::new(format!("{}/es", server.uri()), WIKI_BASE_DE);
+        let mut sink = VecSink::default();
+        agent.run_loop(&mut state, &mut sink).await.expect("loop finished");
+
+        let tool_msg = state.messages.iter().find(|m| m.role == Role::Tool).unwrap();
+        assert_eq!(tool_msg.text(), "Tool not found: scrape_everything");
+    }
+
+    /// (e) no answer text → `done("")` (the UI shows "no answer"; still no
+    /// phantom content).
+    #[tokio::test]
+    async fn run_stream_empty_answer_yields_done_with_empty_text() {
+        let server = MockServer::start().await;
+        mock_evaluator("en", &server, 1).await;
+        mock_text_answer(&server, &[]).await; // only the finish chunk, no text
+
+        let agent = Agent::new(client_for(&server));
+        let mut sink = VecSink::default();
+        agent
+            .run_stream(AgentState::new("Mysterious question"), &mut sink)
+            .await
+            .expect("run finished");
+
+        assert_eq!(
+            sink.events,
+            vec![Ev::Status { code: StatusKind::Thinking }, Ev::Done { text: String::new() }]
+        );
+    }
+
+    /// (f) transport failure → `error` event with a readable description, no
+    /// crash (parity: Python yields `("error", …)`).
+    #[tokio::test]
+    async fn run_stream_transport_failure_yields_error_event() {
+        let agent = Agent::new(client_for_closed_port());
+        let mut sink = VecSink::default();
+        agent
+            .run_stream(AgentState::new("hello"), &mut sink)
+            .await
+            .expect("run returns Ok — failure travels as the error event");
+
+        assert_eq!(sink.events.len(), 2);
+        assert_eq!(sink.events[0], Ev::Status { code: StatusKind::Thinking });
+        match &sink.events[1] {
+            Ev::Error { text } => assert!(text.contains("unreachable"), "readable reason: {text}"),
+            other => panic!("expected terminal error event, got {other:?}"),
+        }
+    }
+
+    fn client_for_closed_port() -> LlmClient {
+        LlmClient::new("http://127.0.0.1:1/v1", "qwen3.8:latest")
+    }
+
+    /// A sink that rejects: the run must stop cleanly (no panic, no error
+    /// event loop).
+    #[tokio::test]
+    async fn closed_sink_aborts_the_run_gracefully() {
+        struct DeadSink;
+        impl EventSink for DeadSink {
+            fn send(&mut self, _event: AgentEvent) -> Result<(), String> {
+                Err("ui closed".to_owned())
+            }
+        }
+        let server = MockServer::start().await;
+        mock_evaluator("en", &server, 1).await;
+        mock_text_answer(&server, &["x"]).await;
+
+        let agent = Agent::new(client_for(&server));
+        let mut sink = DeadSink;
+        agent
+            .run_stream(AgentState::new("hi"), &mut sink)
+            .await
+            .expect("no panic on a dead sink");
     }
 }
