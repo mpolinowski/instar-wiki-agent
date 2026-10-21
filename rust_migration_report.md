@@ -366,3 +366,120 @@ decisions). Model calls to local Ollama count since they are part of the work.
   *a query is already running*" into a release-on-completion guarantee.
 
 ---
+
+## Phase 5 — React UI port (i18n, theme, components, App.tsx)
+
+- **Delivered:**
+  - `src/i18n.ts` — the full EN/DE `STRINGS` tables ported **verbatim** from
+    `main.py` (the authoritative copy, plan step 17): `Strings` interface,
+    `Lang`, `UI_CODES`, `STRINGS`, `langLabel`, and `t(lang)` with the same
+    fallback Python had (`STRINGS.get(lang, STRINGS["en"])`).
+  - `src/theme.css` — plan step 16. The four token values verbatim from the
+    Streamlit app's `.streamlit/config.toml` (`#212121` / `#2b2b2b` /
+    `#ececec` / `#10a37f`), the rest derived shades of the same dark
+    palette; layout = centered 780 px column, header, scrollable thread,
+    pinned composer; the shimmer gradient animation is the
+    `:shimmer[label]` analog (sweeps across the glyphs); streaming caret.
+  - `src/components/` (plan step 18, in plan order):
+    - `MessageBubble.tsx` — user/assistant bubbles; the answer renders
+      `pre-wrap` with `https?://` URLs auto-detected and clickable →
+      `invoke("open_url")`, i.e. the system browser, never the webview;
+      trailing punctuation stays out of the link target.
+    - `StatusCue.tsx` — the §3.2 lifecycle as five tones: `thinking`
+      (psychology icon, shimmering) → `search` (search icon, shimmering) →
+      terminal `thought` (check, done) / `error` ("Something went wrong: …"
+      in red) / `no-response` ("The agent returned no answer.").
+    - `Composer.tsx` — auto-growing textarea; Enter submits, Shift+Enter
+      newline; disabled (input **and** button) while a reply is streaming —
+      the `submit_mode="disable"` equivalent, so an in-flight stream is
+      never interrupted; send is icon-only (no invented copy).
+    - `SuggestionPills.tsx` — the 3 localized "Try asking:" prompts, shown
+      only while the thread is empty, one click becomes the prompt.
+    - `Header.tsx` — title + videocam icon, localized subtitle, EN/DE
+      segmented **interface** toggle, New chat, and the one-line note that
+      the toggle only affects menus — the answer language is the
+      evaluator's call.
+  - `src/App.tsx` — plan step 19. State is `Turn[]`, one turn owning the
+    whole reply lifecycle `{ user, assistant, cue }`, which is what keeps
+    the cue in its Streamlit position — between the user bubble and the
+    answer:
+    - start: user bubble + shimmering "Thinking";
+    - each `status` event swaps the cue (localized labels, exact wire
+      codes);
+    - first `token`: cue collapses to "Thought", tokens grow the bubble;
+    - terminal `error`: cue → "Something went wrong: …" and the assistant
+      stays `""` — **no assistant message is ever created** (§3.2);
+    - terminal `done` with zero tokens: "The agent returned no answer."
+    - New chat clears everything (refused mid-turn, see deviations).
+  - `index.html` — title "INSTAR Wiki Agent", 📹 data-URI favicon,
+    Material Symbols Rounded web font with `display=block` (step 20).
+  - Boilerplate dropped (step 16): `App.css`, `assets/react.svg`,
+    `public/tauri.svg`, `public/vite.svg`.
+  - **Live verification** against Ollama + the real INSTAR endpoints, this
+    time driving the **Phase 5 UI code path** (`?e2e=1` auto-fire in
+    `App.tsx`, same capture endpoint as Phase 4): **875 events** —
+    `status thinking` → `status search` ×3 → **870 `token`s** → `done`
+    carrying a complete 3.5 KB "how to configure the MQTT broker" answer
+    citing 2 `wiki.instar.com` pages. Same honest note as Phase 4: the
+    *captured* stream had one 2-character swap vs the `done` text — the
+    hook's fire-and-forget POSTs racing over parallel connections again,
+    not IPC (the engine's canonical `done` state is coherent; same
+    signature as Phase 4's single reorder). `npm run build` (tsc strict +
+    vite) green.
+  - **One criterion I could not close headlessly**: the desktop session
+    was **locked** (both monitors at "Enter Password"), so no window
+    screenshot was possible and the "pixel-close" check is pending your
+    next unlock. Everything else about the step-20 exit is provable — the
+    exact strings, tokens, and lifecycle render through the code path the
+    live run exercised; only the pixels are yours to confirm.
+- **Issues hit & fixed**
+  1. **`pkill -f "<app name>"` matched the invoking shell's own command
+     line** (the pattern appears in `bash -c "… pkill -f 'tauri dev' …"`)
+     and SIGTERMed the cleanup shell mid-script — the capture server and
+     config-restore survived, had to be finished by explicit `kill <pid>`.
+     Rule for this box: always `pgrep` first (with the `[x]` character-class
+     trick so the pattern can't self-match), then kill by PID.
+  2. **Unused `CAPTURE_URL`** in `App.tsx` (the capture POST was planned
+     but not wired) — tsc's `noUnusedLocals` flagged it before the build;
+     wired `captureEvent(ev)` into the handler and kept the hook honest.
+  3. **Omarchy's `hyprctl` is a different beast than Hyprland's** —
+     `windows`/`keyword` are unavailable, `dispatch` splices its args into
+     a Lua expression (`hl.dispatch(<joined args>)`), so selectors that
+     contain `:` or spaces can't be passed at all. Window focusing is not
+     scriptable here the usual way; moot anyway because of the lock screen.
+- **Deliberate deviations (documented in code):**
+  1. **Plain `pre-wrap` text + clickable URLs instead of Markdown
+     rendering.** Streamlit was rendering the answer as Markdown; I
+     ported the *content-faithful* subset (line breaks, numbering, and the
+     Sources list all display exactly as streamed) with functional,
+     system-browser links. No markdown-parser dependency added. This is
+     the one visible fidelity gap for a "pixel-close" target (list bullets
+     render as the model's raw `-` markers, not glyph bullets).
+  2. **The cue persists in the thread after the turn.** Streamlit hides it
+     on the next script rerun (an artifact of their framework); in the
+     React app the thread **is** the only view, so keeping "Thought" /
+     the error state where it happened is the honest rendering.
+  3. **New chat refuses mid-turn** rather than clearing under the
+     in-flight events — otherwise the completing turn would append an
+     orphaned answer into a cleared thread. Streamlit's behavior there is
+     "rerun aborts the generator"; refusing is the safer equivalent.
+  4. **Composer send button is icon-only** — Streamlit's `chat_input` has
+     no visible "Send" copy, and the copy tables are authoritative; the
+     placeholder doubles as the aria-label.
+  5. **Material Symbols come from the Google web font** (Streamlit shipped
+     the glyphs server-side). Offline the icons degrade to ligature words
+     — noted, not worth bundling a font for this phase.
+  6. **The `?e2e=1` dev hook stays in `App.tsx`** (auto-fire + event
+     mirroring to the local capture endpoint), gated entirely on the URL
+     param. It's how Phases 4 and 5 could be verified with nobody at the
+     window; it does nothing in normal use.
+- **Time taken:** ~1 h 15 m (i18n/theme/components/App + build + live run
+  through the real UI; the screenshot attempt ended at a lock screen).
+- **Difficulty read:** the lightest phase — no new infrastructure, just
+  fidelity work, and the authoritative copies (strings, tokens, lifecycle)
+  were right there in the Python app, so the risk was self-discipline, not
+  design. The build passed first try after the one unused-const fix. The
+  lock screen stealing the visual check is the only real gap left, and
+  it's a one-glance check for its owner.
+
+---
