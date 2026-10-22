@@ -604,3 +604,100 @@ against the same local model and the same production wiki.
   can die.
 
 ---
+
+## Phase 7 — Packaging, smoke, documentation (steps 24–26)
+
+- **Delivered:**
+  1. **The app now has a face and a name.** `tauri.conf.json` holds the
+     product identity (productName `INSTAR Wiki Agent`, identifier
+     `com.instar.wiki-agent`, window title), the full icon set is in
+     `icons/` (incl. `android/`, `ios/`), and `src-tauri/Cargo.toml`
+     ships real description/authors instead of the scaffold template.
+  2. **An installable application on this machine, two flavors.**
+     Release build of `instar-wiki-agent-rust` (8.9 MB binary) plus
+     tauri-bundler output: `bundle/deb/INSTAR Wiki Agent_0.1.0_amd64.deb`
+     (5,342,118 B) and `bundle/rpm/INSTAR Wiki Agent-0.1.0-1.x86_64.rpm`
+     (5,346,024 B). No `dpkg-deb`/`rpmbuild` on the box was needed —
+     tauri's own bundler does both from the same build.
+  3. **Ollama-down smoke, PASS.** `tests/smoke_ollama_down.sh` stops the
+     service, runs the release `ab_parity` binary against the dead
+     endpoint, restores the service (trap) and polls `:11434` until it
+     answers again. Live result: `{"type":"status","code":"thinking"}`
+     then `{"type":"error","text":"Ollama unreachable at
+     http://localhost:11434/v1: error sending request for url
+     (http://localhost:11434/v1/chat/completions)"}`, exit 1, no panic,
+     service back and answering after 2 s. Engine-level by design — the
+     display session is locked in this environment, and the Tauri command
+     layer is a thin wrapper over the very `Agent::run` path this binary
+     exercises (the unit test
+     `complete_reports_unreachable_when_connection_refused` covers the
+     same path at the client level).
+  4. **README flipped Rust-first.** Quick start for `npm run tauri dev` /
+     `npm run tauri build`, the bundle artifacts, how-it-works, UI
+     behavior, tests, and the parity section with `tests/ab_parity.py`
+     and the live transcript link. The Python implementation now reads as
+     what it is at this point: the reference and the parity harness —
+     not the product.
+  5. **Migration closed.** Seven commits, `1527077` through `03c2031`,
+     every phase gate re-verified on the way out (`cargo test --lib` 32
+     green, `npm test` 5/5, `npm run build` clean), report complete.
+- **Issues hit & fixed:**
+  1. **AppImage blocked by box egress, deferred deliberately, assets
+     preserved.** tauri's bundler needed three release assets from
+     GitHub (`AppRun` @`apprun-old`, `linuxdeploy` @`linuxdeploy-<ver>`,
+     `linuxdeploy-plugin-appimage` @`continuous`) and this box times out
+     every GitHub download (`timeout: global`, twice). The user shipped
+     partial assets into `temp/` (gitignored): an `AppRun-x86_64` that
+     is a 32 KB ELF rather than the real ~30 KB shell-script AppRun, two
+     tag-source zips, and a 13 MB `linuxdeploy-x86_64.appimage`. Rather
+     than hand-rolling a bundle from half-verified parts — that's how you
+     ship a broken AppImage and call it fixed — the call is: **deb + rpm
+     ship now; AppImage is a documented one-later** (step 1 of a future
+     phase, or `npm run tauri build --bundles appimage` on any box with
+     normal GitHub egress). Windows/macOS bundling never needed these
+     assets at all.
+  2. **Two binaries broke tauri's "find the main binary" step.** Adding
+     `src/bin/ab_parity.rs` in Phase 6 meant the crate exposes two
+     `[[bin]]` targets and the tauri CLI refuses to guess which one is
+     the app; fixed with `default-run = "instar-wiki-agent-rust"` in
+     `src-tauri/Cargo.toml`. The fix is load-bearing: without it,
+     `tauri build` fails before it reaches bundling.
+  3. **Root-adjacent tooling, no TTY.** The smoke script needs
+     `sudo systemctl stop/start`, which an agent shell cannot do
+     non-interactively (no TTY for the password). Running the script
+     unsudoed still *executed* a live A/B turn against a live Ollama —
+     caught within seconds, no in-flight turns disrupted, and the trap
+     made every step harmless. Written for a terminal, then run from one:
+     pass on first execution.
+  4. **The test host is also the model host.** I run on this Ollama. So
+     the smoke script's restore step lives in a `trap` (runs even on
+     panic/Ctrl-C) and polls the `/api/tags` endpoint until it answers
+     before the script may exit — the box is guaranteed alive on the way
+     out, not just on the happy path.
+- **Deliberate deviations (documented in the artifacts):**
+  1. **AppImage intentionally absent from the shipped bundles** — issue 1
+     above; `temp/` keeps the partial assets for the follow-up phase, and
+     `rust_migration.md` §6 lists it as the open item.
+  2. **Smoke is engine-level via the `ab_parity` bin, not a GUI click
+     test** — locked display session; the command layer over that engine
+     is already unit-tested (`commands` module + exact-event engine test
+     from Phase 6).
+  3. **The smoke script is a local-operator artifact, not CI** — this
+     repo has no CI; it is written to be re-runnable verbatim on any box
+     with the same service name (`ollama.service`).
+- **Time taken:** ~4 h (branding/icons ~0.5 h; release build + two
+  AppImage attempts ~1.5 h; deb/rpm ~0.3 h; smoke script + sudo dance
+  ~0.7 h; README ~0.4 h; this section).
+- **Difficulty read:** the least dramatic phase by a mile — which is the
+  point of a boring build phase: tauri's bundler did the dirty work and I
+  mostly had to stay out of its way. Three traps worth naming: the
+  double-binary `default-run` requirement (found by failing, fixed in a
+  line), the box's GitHub egress wall (a policy, not a bug — documented
+  and deferred rather than faked), and the one design call that actually
+  mattered here: a smoke test must guarantee the machine comes back
+  alive, because on this box "the machine" is also the test host. That
+  decision had to be made *before* it hurt, and the trap made it so. A
+  real product gap (AppImage) was chosen to ship as an honest
+  follow-up instead of a hand-rolled half-bundle.
+
+---

@@ -1,65 +1,133 @@
 # INSTAR Wiki Agent
 
-A LangGraph **ReAct** agent that answers questions about the INSTAR camera
-line by searching the official [INSTAR Wiki](https://wiki.instar.com) (English
-or German), backed by a minimal dark Streamlit chat UI in the style of ChatGPT.
+A chat assistant that answers questions about the INSTAR camera line by
+searching the official [INSTAR Wiki](https://wiki.instar.com) (English or
+German) and replying in the language of the question. All model calls run
+locally via [Ollama](https://ollama.com) — no cloud LLM.
 
-```
-.
-├── src/instar_wiki_agent/
-│   ├── agent.py      all agent logic: evaluator + ReAct loop + tools
-│   ├── main.py       the Streamlit UI (imports only from agent.py)
-│   └── __init__.py   a launcher for the UI (console: `instar-wiki-agent`)
-├── tests/
-│   ├── test_main.py  headless UI smoke tests (AppTest, agent mocked)
-│   └── e2e_live.py   live end-to-end check (needs Ollama + network)
-└── .streamlit/config.toml   dark theme (no CSS shipped inside the app)
-```
+The product is a **Rust/Tauri desktop app** (React UI, hand-rolled ReAct
+engine in `src-tauri`). The original **Python/Streamlit implementation** is
+kept side-by-side as the behavioural reference and the parity harness — see
+[Python reference](#python-reference) and
+[parity](#parity-python-vs-rust-live) below.
 
-## How it works
+## The app (Rust/Tauri)
 
-The compiled LangGraph runs three kinds of nodes:
-
-1. **`evaluator_node` (once, first)** — uses structured output to decide the
-   *language* of the user's query, then sets the matching wiki base +
-   Elasticsearch endpoint (`wiki.instar.com/de` / `wiki_en`, etc.). This is the
-   single source of truth that switches the reply language *and* the wiki
-   searched, based purely on the user's input.
-2. **`agent_node`** — one model call. It either calls a tool, emits the final
-   answer, or stops (no tool calls). Tools are bound per-invocation so the
-   search tool always hits the correct-language endpoints.
-3. **`tool_node`** — runs the requested tools and feeds results back to the
-   model, looping until it answers.
-
-The reply is streamed node-by-node (the `agent_node` model call streams); the
-front-end displays the answer tokens as they arrive.
-
-Tools:
-
-- `search_instar_wiki(query, limit)` — Elasticsearch search over the wiki.
-- `scrape_wiki_page(url)` — fetch a `wiki.instar.com` page and return its
-  visible text.
-
-The model is a local [Ollama](https://ollama.com) endpoint
-(`http://localhost:11434/v1`, model `qwen3.8:latest` by default), configured in
-`agent.py`.
-
-## Running
+### Getting started
 
 Requirements:
 
-- Python 3.14 (see `.python-version`) and `uv`.
+- Rust toolchain (edition 2024) + Cargo
+- Node.js 20+
 - [Ollama](https://ollama.com) running locally with the model you want
-  (default `qwen3.8:latest`).
-- Outbound HTTPS to `wiki.instar.com` and `search.instar.wiki`.
+  (default `qwen3.8:latest`)
+- Outbound HTTPS to `wiki.instar.com` and `search.instar.wiki`
 
-Install and launch:
+```bash
+cd src/instar-wiki-agent-rust
+npm install
+npm run tauri dev      # run the app in dev mode
+npm run tauri build    # release build → src-tauri/target/release/bundle/
+```
+
+Configuration (Ollama endpoint, model, sampling) lives in
+`src-tauri/src/core/config.rs`; the defaults are
+`http://localhost:11434/v1` and `qwen3.8:latest`.
+
+### How it works
+
+Every turn drives the same hand-rolled ReAct loop as the Python reference
+(`core/agent.rs`):
+
+1. **Evaluator (once, first)** — a structured-output call decides the
+   *language* of the user's query and routes the turn to the matching wiki
+   endpoints (`wiki.instar.com/de` or EN). This is the single source of
+   truth that switches both the reply language *and* the wiki searched,
+   based purely on the user's input.
+2. **ReAct loop** — the model alternates between tool calls and the final
+   answer until it answers. Tools:
+   - `search_instar_wiki(query, limit)` — Elasticsearch search over the wiki.
+   - `scrape_wiki_page(url)` — fetch a `wiki.instar.com` page and return its
+     visible text.
+3. **Event stream** — the UI consumes a fixed event protocol:
+   `status/thinking` first, `status/search` cues, then `token` pieces, and
+   **exactly one terminal** last — `done` (whose text is the
+   concatenation of all tokens) or `error`. A failed turn never creates an
+   assistant message.
+
+One deliberate hardening over the reference: the Rust evaluator retries up
+to 3 attempts with an English fallback. The Python reference has no retry
+and *crashes* on the model flake that drops the mandatory tool call —
+`rust_migration_report.md` (Phase 6) contains two live recordings of
+exactly that.
+
+### The UI
+
+React + TypeScript, dark chat look, rendered exactly as streamed (no
+Markdown library):
+
+- a centered **chat thread** with a **New chat** button,
+- a shimmering **thinking / searching status cue** while the agent works,
+  then the answer **streams in token-by-token** above the composer,
+- a bottom-pinned **composer** (disabled while a reply is streaming) with
+  localized **suggestion pills** while the thread is empty,
+- an **English / German interface-language toggle** that only changes the
+  on-screen labels — the reply language is decided by the evaluator from
+  the question, never from the toggle.
+
+Icons are Material Symbols (Google web font); the dark look is
+`src/theme.css`.
+
+### Tests
+
+```bash
+# engine protocol tests (32), incl. the exact event-sequence conversation test
+(cd src/instar-wiki-agent-rust/src-tauri && cargo test --lib)
+
+# UI component tests (5), ported 1:1 from tests/test_main.py's scenarios
+(cd src/instar-wiki-agent-rust && npm test)
+
+# strict type-check + production bundle
+(cd src/instar-wiki-agent-rust && npm run build)
+```
+
+## Parity (Python vs Rust, live)
+
+The two implementations are run side-by-side on the same fixed questions
+live — same Ollama model, same production wiki. Assertions are
+*structural* (event shape, ordering, terminal, payload, language match,
+≥1 `wiki.instar.com` citation) — not text or speed, because the local
+model is non-deterministic:
+
+```bash
+.venv/bin/python tests/ab_parity.py          # EN + DE pairs; fresh transcript
+.venv/bin/python tests/ab_parity.py de       # one pair; appends a labelled re-run
+```
+
+Every run records both full event streams, both answers and the
+cross-checks in `tests/reference_transcripts/`. The latest A/B numbers
+(both sides' terminals, answer lengths, citation counts, timings) are in
+`rust_migration_report.md`, Phase 6.
+
+## Python reference
+
+The original Streamlit + LangGraph implementation. Keep it for: reading the
+reference behaviour, regenerating baselines, and the parity harness above.
+New features go to the Rust app.
+
+```
+src/instar_wiki_agent/
+├── agent.py      all agent logic: evaluator + ReAct loop + tools
+├── main.py       the Streamlit UI (imports only from agent.py)
+└── __init__.py   a launcher for the UI (console: `instar-wiki-agent`)
+```
+
+Requirements: Python 3.14 (see `.python-version`) and `uv`, plus the
+Ollama + network requirements above.
 
 ```bash
 uv sync                              # create .venv from pyproject.toml + uv.lock
-uv run instar-wiki-agent             # launch the Streamlit UI (__init__.py → main.py)
-# …or explicitly:
-uv run streamlit run src/instar_wiki_agent/main.py
+uv run instar-wiki-agent             # launch the Streamlit UI
 ```
 
 Tests (no pytest dependency — the suite ships its own runner):
@@ -69,27 +137,7 @@ Tests (no pytest dependency — the suite ships its own runner):
 .venv/bin/python tests/e2e_live.py     # live end-to-end query (needs Ollama + network)
 ```
 
-### The UI
-
-`main.py` is **Streamlit-only** — it imports the agent via
-`from instar_wiki_agent.agent import stream_query` — and is built entirely from
-native Streamlit primitives (no hand-rolled HTML/CSS):
-
-- a centered dark **chat thread** (`st.chat_message`, native avatars) with a
-  **New chat** button,
-- a “thinking / searching” **status cue** (`st.status`) that shimmers while the
-  agent works, then the answer **streams in token-by-token** (`st.write_stream`)
-  above the composer,
-- a bottom-pinned **composer** (`st.chat_input`, disabled while a reply is
-  streaming) with localized **suggestion pills** while the thread is empty,
-- an **English / German interface-language toggle** (`st.segmented_control`)
-  that only changes the on-screen labels. The *reply* language is never taken
-  from the toggle — it is decided by the evaluator node from the language of
-  the question.
-
-Icons are Material Symbols; the dark look comes from `.streamlit/config.toml`.
-
-## Python API (`agent.py`)
+Python API:
 
 ```python
 from instar_wiki_agent.agent import run_query, stream_query
@@ -103,3 +151,32 @@ for kind, payload in stream_query("Wie konfiguriere ich den MQTT Broker?"):
     #       | "done" (full text)       | "error" (error text)
     ...
 ```
+
+## Repository layout
+
+```
+.
+├── src/
+│   ├── instar-wiki-agent-rust/      the app (Rust/Tauri)
+│   │   ├── src/                     React UI: App, components/, i18n, theme
+│   │   └── src-tauri/
+│   │       ├── tauri.conf.json      branding, window, bundle config
+│   │       └── src/
+│   │           ├── core/            engine: config, llm, agent loop, tools, events
+│   │           ├── commands.rs      IPC surface (stream_ask, open_url)
+│   │           └── bin/ab_parity.rs A/B parity driver binary
+│   └── instar_wiki_agent/           Python reference (agent.py, Streamlit main.py)
+├── tests/
+│   ├── test_main.py                 reference UI smoke tests (headless)
+│   ├── e2e_live.py                  reference live end-to-end check
+│   ├── ab_parity.py                 A/B parity driver (both sides, live)
+│   └── reference_transcripts/       A/B transcripts (full event streams)
+├── .streamlit/config.toml           dark theme for the reference UI
+└── rust_migration_report.md         phase-by-phase migration record + A/B numbers
+```
+
+## Docs
+
+- `rust_migration_report.md` — the migration record: design decisions,
+  incidents hit & fixed, deliberate deviations, and the live A/B numbers.
+  Read this before wondering *why* anything is the way it is.

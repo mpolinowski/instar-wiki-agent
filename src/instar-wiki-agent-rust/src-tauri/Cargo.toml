@@ -1,9 +1,12 @@
 [package]
 name = "instar-wiki-agent-rust"
 version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
+description = "INSTAR Wiki Agent — a local-LLM assistant for the INSTAR camera wiki (Rust/Tauri)"
+authors = ["kentaro"]
 edition = "2024"
+# The package grows a second binary (src/bin/ab_parity.rs, the Phase 6
+# A/B parity driver) — tell cargo/tauri which one is the app.
+default-run = "instar-wiki-agent-rust"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
