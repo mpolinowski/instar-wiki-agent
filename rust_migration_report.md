@@ -483,3 +483,124 @@ decisions). Model calls to local Ollama count since they are part of the work.
   it's a one-glance check for its owner.
 
 ---
+
+## Phase 6 — Parity proofs (steps 21–23)
+
+"Same behaviour as Python" now has receipts: a hermetic engine test that
+pins the exact event stream, UI tests that pin the rendered app, and a
+live A/B where *both* implementations answer the same fixed questions
+against the same local model and the same production wiki.
+
+- **Delivered:**
+  1. **Step 21 — exact event-stream test, hermetic.**
+     `run_stream_multi_step_conversation_emits_the_exact_event_sequence`
+     (`core/agent.rs`): a 3-step German conversation against a scripted
+     Ollama double. Every step must emit exactly `thinking →
+     search → tokens → one done, last, text = Σ tokens`; the step-3
+     request wire carries the echoed conversation state; the traffic
+     audit proves 4 POSTs to the LLM server and **nothing** else.
+     `cargo test --lib`: 32 passed, 0 failed.
+  2. **Step 22 — component tests ported 1:1.** `App.test.tsx`: the four
+     `tests/test_main.py` scenarios, intent-for-intent — *renders the
+     empty state*, *streams a turn and reassembles every token into the
+     answer*, *handles the error path without fabricating an assistant
+     message* (a failed turn never creates an assistant bubble — the
+     spec's hard rule), *New chat clears the history* — plus a
+     German-interface-toggle test. vitest 5 + jsdom + React Testing
+     Library: 5 passed. `npm run build` (strict tsc + vite): green.
+  3. **Step 23 — live A/B parity, one transcript.**
+     `src-tauri/src/bin/ab_parity.rs` (JSON-lines on stdout; exit 0 on a
+     `done` terminal, 1 on `error`) + `tests/ab_parity.py`, which feeds
+     both fixed questions (the `e2e_live.py` EN question and its German
+     pair) into **both** sides live. Both full event streams, both
+     answers and the cross-checks are recorded in
+     `tests/reference_transcripts/ab_2026-10-22.txt`.
+  4. **The A/B numbers** (parity asserted on structure, not text — plan
+     §4.3):
+     - **EN pair — PASS, both sides `done`.** Python: **1440.6 s**, 764
+       events, **2988-char** answer, **3** `wiki.instar.com` citations.
+       Rust: **66.1 s**, 902 events, **3479 chars**, **2** citations.
+       Identical shape — `thinking` first, `search` before the first
+       token, one `done` last, `done` text = Σ tokens.
+     - **DE pair — first run FAIL (Python crashed), re-run PASS.** First
+       run: Python attempt 1 died in **3.4 s** with
+       `'NoneType' object has no attribute 'language'` while Rust
+       finished `done` (73.8 s, 946 events, 3272 chars, 6 citations).
+       Re-run: Python's attempt 1 flaked **again** (134.2 s, identical
+       error — recorded, not used); attempt 2 came back `done`
+       (**70.2 s**, 674 events, **2440 chars**, **3** citations). Rust:
+       `done` (**113.2 s**, 785 events, **2852 chars**, **5**
+       citations).
+     - **Timing note:** the local model's speed swings an order of
+       magnitude run to run — the same DE question took Rust 73.8 s on
+       one run and 113.2 s on the next, and Python's EN turn ran
+       1440.6 s cold vs 70.2 s warm. Parity is asserted on shape,
+       ordering, terminal, payload, language and citations — not
+       speed. That's the plan's own rule for a non-deterministic local
+       model.
+- **Issues hit & fixed**
+  1. **Vitest 5 treats a function returned from `beforeEach` as the
+     post-test cleanup.** `mockReset()` ends in `return mock;`
+     (source-verified in vitest's spy chunk), so
+     `beforeEach(() => vi.mocked(streamAsk).mockReset())` handed the
+     mock *itself* to the cleanup registry → zero-arg call after every
+     test → `TypeError: onEvent is not a function` on 3 of 5 tests. A
+     block body fixes it; the trap is documented in `App.test.tsx` so
+     nobody eats it twice.
+  2. **React 19 + RTL need `IS_REACT_ACT_ENVIRONMENT` set by hand**
+     (their internal setter isn't re-exported) and want an explicit
+     `afterEach(cleanup)` with globals off. Both handled in the test
+     file header.
+  3. **The Python reference's evaluator is one flake from a crash — now
+     proven live, on two separate attempts.** Source-verified in
+     `agent.py`: `evaluator_node` runs
+     `evaluation: model_schema = chain.invoke({"query": query})` on a
+     `with_structured_output(model_schema, method="function_calling")`
+     chain — when the model drops the mandatory `set_language` tool
+     call, `invoke` returns `None` and the next line's
+     `evaluation.language` throws. The reference has **no retry path**.
+     The A/B run caught it live twice (3.4 s and 134.2 s). The harness
+     now retries the Python side up to 3 attempts — the same budget as
+     the Rust engine's `EVALUATOR_MAX_ATTEMPTS = 3` — and records every
+     attempt in the transcript, so the DE re-run reads as an honest
+     sequence, not a cherry-picked one.
+  4. **The A/B harness itself bit me twice, and the second bite ran into
+     the net.** (a) A list-in-join render bug crashed the first re-run
+     *after* both sides had finished — ~63 min of model time lost.
+     (b) A `selected.elapsed` typo did the same ~4 min later. After (a)
+     the driver writes incrementally — header first, each completed pair
+     to disk the moment it renders, verdict last — so the second
+     re-run's data survived its crash. The transcript's final 6-line
+     verdict block is the one part re-derived from the already-saved
+     event stream: a check script re-ran every assertion (first event,
+     search-before-tokens, single terminal last, done = Σ tokens,
+     language, citations) on the saved streams and only then appended
+     it. Every other byte of the file was written by the driver from
+     live data.
+- **Deliberate deviations (documented in code):**
+  1. **Rust evaluator = 3 attempts + English fallback; Python evaluator =
+     no retry, crashes.** Phase 0's documented deviation — and the A/B
+     run is now its live proof: the flake hit the Python side twice in a
+     row and the Rust side not once.
+  2. **Parity is asserted on structure, not text or speed** (plan §4.3,
+     local-model non-determinism): shape, ordering, terminal, payload,
+     language match, ≥1 `wiki.instar.com` citation — both sides, both
+     languages. Answers differ word-for-word; that is expected and not
+     a criterion.
+  3. **Harness-side retry budget for the Python reference** (mirrors
+     Rust's 3) so a single model flake cannot read as a parity failure;
+     every attempt is recorded, none hidden.
+- **Time taken:** ~6 h (step 21 ~1 h; step 22 ~2 h, most of it vitest /
+  React 19 / jsdom traps; step 23 ~3 h — harness, three live A/B rounds
+  at local-model speed, the Python flake chase, transcript rescue).
+- **Difficulty read:** the easiest of the three was step 21 — the design
+  was already proven in Phase 3, this just pins it. The sharpest was
+  step 22: every failure was an environment trap, not an app bug — the
+  UI itself was right throughout. Step 23 took an evening to build; the
+  surprise was what it *proved*. The reference implementation's known
+  weakness showed up live, on two separate attempts, and the port
+  outlived it. That is the best A/B outcome available: parity where it
+  matters, plus a strict safety win at exactly the spot the reference
+  can die.
+
+---

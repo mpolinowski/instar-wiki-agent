@@ -860,6 +860,87 @@ mod tests {
         assert_eq!(tool_msg.text(), "Tool not found: scrape_everything");
     }
 
+    /// (b2) plan step 21 — the full public entry point, multi-step. Drives
+    /// `run_stream` against the scripted mock LLM through
+    /// evaluator → scrape (refused, arguments reassembled from two SSE
+    /// fragments) → search (no `query`, dies at dispatch) → answer, and
+    /// asserts the **exact** event sequence. (b)/(c) pinned `run_loop`
+    /// alone — no `thinking` prefix, no terminal `done`; this one pins the
+    /// whole `status* → token+ → done` protocol across multiple tool steps.
+    /// Kept hermetic: the scrape URL is off-whitelist (no network) and the
+    /// search call never leaves dispatch, so no real endpoint is touched.
+    #[tokio::test]
+    async fn run_stream_multi_step_conversation_emits_the_exact_event_sequence() {
+        let server = MockServer::start().await;
+        mock_evaluator("de", &server, 1).await;
+        // Step 1: scrape, arguments split across two SSE deltas (the risk-2
+        // reassembly path), off-whitelist URL → the exact refusal.
+        mock_tool_decision(
+            &server,
+            "scrape_wiki_page",
+            "call_m1",
+            &[r#"{"url": "https://exam"#, r#"ple.com/de/mqtt-setup"}"#],
+        )
+        .await;
+        // Step 2: search with no `query` argument — dispatch-level error
+        // string straight to the model, the loop survives.
+        mock_tool_decision(&server, "search_instar_wiki", "call_m2", &["{}"]).await;
+        // Step 3: the answer, two token chunks.
+        mock_text_answer(&server, &["Und so", " richte ich es ein."]).await;
+
+        let agent = Agent::new(client_for(&server));
+        let mut sink = VecSink::default();
+        agent
+            .run_stream(AgentState::new("Wie richte ich MQTT ein?"), &mut sink)
+            .await
+            .expect("run finished");
+
+        // Exact sequence: thinking → search×3 (two fragments + the broken
+        // search) → tokens → done carrying the concatenated answer.
+        assert_eq!(
+            sink.events,
+            vec![
+                Ev::Status { code: StatusKind::Thinking },
+                Ev::Status { code: StatusKind::Search },
+                Ev::Status { code: StatusKind::Search },
+                Ev::Status { code: StatusKind::Search },
+                Ev::Token { text: "Und so".into() },
+                Ev::Token { text: " richte ich es ein.".into() },
+                Ev::Done { text: "Und so richte ich es ein.".into() },
+            ]
+        );
+
+        // State echo, proved on the wire: both tool results went straight
+        // back to the model (step 3's request carries both tool messages).
+        let agent_bodies = post_bodies(&server, true).await;
+        assert_eq!(agent_bodies.len(), 3);
+        let messages: Vec<&Value> = agent_bodies[2]["messages"].as_array().unwrap().iter().collect();
+        let tools: Vec<&Value> = messages.iter().copied().filter(|m| m["role"] == json!("tool")).collect();
+        assert_eq!(
+            tools,
+            vec![
+                &json!({"role": "tool", "content": SCRAPE_REFUSAL,
+                        "tool_call_id": "call_m1", "name": "scrape_wiki_page"}),
+                &json!({"role": "tool",
+                        "content": "Tool call failed: missing 'query' argument",
+                        "tool_call_id": "call_m2", "name": "search_instar_wiki"}),
+            ]
+        );
+
+        // The evaluator's language decision reached every step's prompt.
+        let first_system = agent_bodies[0]["messages"][0]["content"].as_str().unwrap();
+        assert!(first_system.contains("Always answer in German."));
+
+        // Traffic audit: 1 evaluator + 3 agent steps on the LLM endpoint,
+        // nothing else — the refused scrape and the broken search never hit
+        // the network.
+        let all = server.received_requests().await.unwrap_or_default();
+        assert_eq!(all.len(), 4);
+        assert!(all
+            .iter()
+            .all(|r| r.method == "POST" && r.url.as_str().ends_with("/v1/chat/completions")));
+    }
+
     /// (e) no answer text → `done("")` (the UI shows "no answer"; still no
     /// phantom content).
     #[tokio::test]
