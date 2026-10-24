@@ -21,8 +21,8 @@ cross-checks the migration plan requires):
 The full event streams are written to ``tests/reference_transcripts/ab_<date>.txt``
 (one transcript, both languages, both sides), as the final Phase 6 deliverable.
 
-One deliberate harness behavior: the Python reference has **no evaluator
-retry** — if the local model drops the required ``set_language`` tool call,
+One deliberate harness behavior: if the local model drops the required
+``set_language`` tool call,
 ``stream_query`` terminates in ``'NoneType' object has no attribute
 'language'`` (the documented quirk the Rust engine's 3-attempt evaluator
 retry exists to absorb). Such a crash is therefore retried here up to

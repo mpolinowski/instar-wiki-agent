@@ -133,6 +133,13 @@ LangChain/LangGraph port at all.
 - `tests/e2e_live.py` (real Ollama + network): asserts the event protocol
   `status* → token+ → done` and a non-empty answer for a default MQTT-broker
   question.
+- `tests/test_camera.py` (fake camera + scripted LLM, no network except one
+  optional live read): parsers, `validate_changes` rejections, `_build_write`
+  full-field merges, device guard rails (no embedded creds/paths, bad CGI
+  path, empty-200-body), the propose tool, the approval node, the actor node,
+  and the full graph flows — **zero writes pre-approval, exactly one merged
+  full-field write post-approval, verified read-back; reject/wrong-id → zero
+  writes.** These invariants are the safety contract the Rust port must keep.
 
 ## 4. Target architecture
 
@@ -360,6 +367,79 @@ Effort is a rough estimate for the *core* code (not polish).
     parity harness". Decide: keep Python tree (recommended) or archive it.
     *Exit criterion:* installable package + README.
 
+ ### Phase 8 — Camera settings & approval gate (1–2 days)
+ 27. `core/commands.rs`: port the command registry from
+     `src/instar_wiki_agent/commands.py` 1:1 — the 22 commands, their
+     field-spec kinds (toggle / int-range / choice / hex / polygon /
+     96-slot schedule), `validate_key`, `validate_changes` (including the
+     bool-is-not-an-int, flat-carries-a-key and duplicate-key rejections),
+     `command_reference()` and `format_change_lines()`. The registry is the
+     single source of truth for what may be written. Unit-test the exact
+     rejection-message suite from `tests/test_camera.py` (12 parametrized
+     rejections + happy paths) against the Rust ports.
+ 28. `core/camera.rs`:
+     - `parse_flat` / `parse_group` — line-based parsers for `field="v";` and
+       `field[1]="v";` / `field['snap']="v";`, ignoring `cmd` / `response`
+       lines.
+     - `device_request` — `reqwest::Client` with `.basic_auth`, per-request
+       timeout, CGI-path validation (`^/param\.cgi$`), plus the
+       **empty-200-body guard** (unauthenticated cameras answer `200` with an
+       empty body → hard error, never parsed as "empty state").
+     - `current_state` / `read_command` — read-only GETs.
+     - `build_write` — merged full-field write: current state + overrides,
+       per-key for group commands (no partial writes).
+     - `execute_plan` — revalidate → read current state → one merged write per
+       change → read-back → per-key verification report
+       (`ok`, `results[]`, `verification[cmd/key].verified`).
+ 29. Config via `dotenvy` (`dotenv_load` in `run()`) before building the
+     typed `Settings` — same env keys as Python
+     (`INSTAR_DEVICE_URL/USERNAME/PASSWORD`, `INSTAR_WIKI_BASE_EN/DE`,
+     `INSTAR_SEARCH_EN/DE`, `LLM_MODEL/LLM_BASE_URL[, LLM_API_KEY]`), same
+     validation rules, same default (`max_plan_age_seconds = 600`). At config
+     time: reject path/queries/credentials embedded in the device base URL.
+     Ship a `.env.example`; the app must fail with a readable error listing
+     the missing keys.
+ 30. `core/agent.rs`: the loop gains two **read-only** tool branches —
+     `investigate_device` (GET only) and `propose_device_changes`
+     (parse → `validate_changes` → build `{plan_id, changes, created_at}`;
+     **never writes**). When a valid plan is produced the loop **pauses**:
+     the per-thread in-memory state stores the pending plan and the run
+     terminates with a new typed event
+     `AgentEvent::Approval { plan_id, changes, expires_in_seconds }`
+     (add to `events.rs`; it is terminal for the turn, exactly like `done`).
+ 31. `commands.rs` (Tauri IPC): `resolve_approval(thread_id, decision,
+     plan_id)` — resumes the parked run. Server-side checks, identical to the
+     Python approval node: decision must be `approve`/`reject`;
+     `plan_id` must match the parked plan exactly; the plan must be unexpired
+     (600 s). **Only this entry point reaches `execute_plan`** — the write
+     path is unreachable from the LLM. Rejected / expired / wrong-id
+     decisions produce a structured failure, fed back into the agent as a
+     ground-truth message, and the loop continues to a final answer.
+ 32. `ApprovalPanel` React component: plan rows (`format_change_lines`),
+     "nothing written yet" hint, expiry caption, Approve / Reject buttons
+     (disabled while a resume is in flight); EN/DE strings copied verbatim
+     from `main.py`. Rendered when the `Approval` event arrives AND on
+     re-render while the thread still holds a pending plan (equivalent of
+     the Streamlit panel surviving reloads). Composer stays disabled until
+     the decision is made.
+ 33. Tests (wiremock fake camera + scripted LLM, mirroring
+     `tests/test_camera.py::test_graph_*`):
+     - **zero** `set*` requests hit the mock before a decision;
+     - exactly **one** merged full-field write after approve (exact param
+       set asserted, e.g. `cmd=setmdattr, area=1, enable=1, rect=1, s=80, …`);
+     - read-back present and `verified: true`;
+     - reject / wrong `plan_id` / expired plan → zero writes + structured
+       failure surfaced in the final message;
+     - flat command (`odattr`) flow through the same gate, key omitted in
+       the write;
+     - empty-200-body → hard error; bad CGI path → config-time rejection.
+ 34. Live check against the real camera (same as the Python app):
+     investigate → propose → panel → approve → verified report; then reject a
+     fresh plan → camera state unchanged (read before/after).
+     *Exit criterion:* wiremock suite green with the zero-writes-before /
+     single-write-after invariants, plus one live approve and one live
+     reject with the camera verified unchanged.
+
 ## 6. Risks & open questions (defaults in bold)
 
 1. **LangGraph crate vs hand-rolled loop.** The `langgraph`/`langchainrust`
@@ -387,8 +467,14 @@ Effort is a rough estimate for the *core* code (not polish).
 7. **Cancellation** — Python can't cancel a rerun mid-stream; Tauri lets the
    user close the window. **Default:** on window close the abort handle
    cancels the tokio task (free win, no scope growth).
-8. **Config hard-coding** (model/URL/temps live in code in both worlds today)
-   — keep parity; settings UI is explicitly out of scope.
+8. **Config sourcing** — the Python app now reads all config from the
+   environment (`.env`); the Rust app must do the same via `dotenvy`
+   (Phase 8 step 29) with the identical keys/validation. A settings UI is
+   explicitly out of scope. New: **camera credentials in `.env` are live
+   secrets** — `.env` stays git-ignored, `.env.example` carries only dummies;
+   the Tauri app must never log the password (reqwest `basic_auth` header
+   goes into transport logs by default — keep the device client's
+   `RUST_LOG` at `warn` for the device module).
 9. **Secret handling:** none needed — Ollama is local, the API key is the
    dummy string `"ollama"` (keep the same dummy value so request payloads
    compare).
@@ -403,7 +489,8 @@ Rust (`src-tauri/Cargo.toml`) — all standard, stable crates:
 | `tokio` (`rt-multi-thread`, `macros`, `sync`) | async runtime, `AbortHandle`, mpsc for events | tauri v2 is async-ready for command results; our streaming uses `Channel` directly |
 | SSE parsing — `eventsource-stream` (or hand-rolled `data:` split in `llm.rs`) | stream `chat/completions` delta chunks | hand-rolled is ~30 lines and avoids an extra dep; decide in Phase 1 |
 | `scraper` + `html5ever` (or `kuchikiki`) | HTML → visible text w/ per-tag walking | `krates`-ish tag-walk matches Python's `HTMLParser.skip` logic |
-| `thiserror` | typed errors across core/commands boundary | — |
+| `thiserror` | typed errors across core/commands boundary | added for the camera layer (Phase 8) |
+| `dotenvy` | load `.env` for device/wiki/LLM config (Phase 8) | same keys as the Python `.env` |
 | `futures-util` (or `async-stream`) | stream combinators in `llm.rs`/`agent.rs` | only if SSE crate needs it |
 | `serde`/`serde_json` | already present (boilerplate) | — |
 | `wiremock` (dev) | mock Ollama/ES in tests | dev-dependency only |
@@ -440,7 +527,15 @@ The Rust/Tauri app is "done" when, with Ollama running:
       + one live A/B transcript all green.
 - [ ] `tauri build` produces an installable bundle for the target platform
       that runs without Node/Python installed.
-- [ ] README documents build, run, and test for the Rust app.
+- [ ] Camera writes only ever happen through the approval flow: wiremock
+      shows **zero** `set*` requests before an Approve and exactly **one**
+      merged full-field write after; the write is read back and verified.
+- [ ] Rejecting, approving a wrong `plan_id`, or letting a plan expire
+      never writes; the failure is surfaced in the final answer.
+- [ ] `ApprovalPanel` shows the plan, localised strings, and disables the
+      composer + decision buttons while a resume is in flight.
+- [ ] README documents build, run, and test for the Rust app — including
+      the `.env` camera/LLM setup.
 
 ## 9. Phase 1 decision notes (appended during execution, 2026-10-20)
 

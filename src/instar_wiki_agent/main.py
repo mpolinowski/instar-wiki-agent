@@ -1,10 +1,11 @@
-"""Streamlit front-end for the INSTAR wiki agent.
+"""Streamlit front-end for the INSTAR wiki + camera agent.
 
 This module is **presentation only**. Every bit of agent logic (the
 language-detecting evaluator node, the ReAct ``agent``/``tool`` loop, the wiki
-search/scrape tools and the compiled LangGraph) lives in
-:mod:`instar_wiki_agent.agent`; the only thing this file imports from it is
-:func:`instar_wiki_agent.agent.stream_query`.
+search/scrape tools, the camera tools, the approval gate and the compiled
+LangGraph) lives in :mod:`instar_wiki_agent.agent`; the only things this file
+imports from it are :func:`instar_wiki_agent.agent.stream_query` and
+:func:`instar_wiki_agent.agent.resume_query`.
 
 Run it with::
 
@@ -20,6 +21,12 @@ Streamlit primitives (no hand-rolled HTML/CSS):
 * the "thinking / searching" cue is a compact ``st.status`` expander whose
   label shimmers while work is running and flips to a done label when it ends.
 
+Device writes are gated behind an explicit approval: when the agent pauses
+with a proposed configuration, the plan is rendered as its own panel with
+Approve / Reject buttons (``key="approve_plan"`` / ``key="reject_plan"``).
+Clicking one clears the pending plan and streams the resumed run as the next
+assistant message.
+
 The page uses Material Symbols icons instead of emoji, and the dark look comes
 from ``.streamlit/config.toml`` rather than inline CSS.
 
@@ -31,9 +38,13 @@ user's question.
 
 from __future__ import annotations
 
+import uuid
+from collections.abc import Iterator
+
 import streamlit as st
 
-from instar_wiki_agent.agent import stream_query
+from instar_wiki_agent.agent import resume_query, stream_query
+from instar_wiki_agent.commands import format_change_lines
 
 
 # --------------------------------------------------------------------------- #
@@ -59,10 +70,13 @@ STRINGS = {
         "title": "INSTAR Wiki",
         "subtitle": (
             "Ask anything about INSTAR cameras. Answers are pulled live from "
-            "the official INSTAR Wiki and cited with their URLs."
+            "the official INSTAR Wiki and cited with their URLs. You can also "
+            "inspect or change settings on your own camera — every change "
+            "needs your approval first."
         ),
         "placeholder": (
             "Type your question here, e.g. 'How do I configure the INSTAR MQTT Broker?'"
+            " or 'Turn on motion area 1'"
         ),
         "thinking": "Thinking",
         "search": "Searching the wiki",
@@ -80,15 +94,27 @@ STRINGS = {
             "Which ONVIF profile do INSTAR cameras support?",
             "What PoE power do INSTAR cameras draw?",
         ],
+        # Approval panel (device writes)
+        "approval_title": "Approve these camera changes?",
+        "approval_hint": "Nothing has been written to the camera yet.",
+        "approval_ready": "Plan ready for your approval",
+        "approve": "Approve & apply",
+        "reject": "Reject",
+        "executing": "Applying the approved changes...",
+        "rejecting": "Cancelling the plan. No changes will be made.",
+        "expires": "This approval expires in {seconds} seconds.",
     },
     "de": {
         "title": "INSTAR Wiki",
         "subtitle": (
             "Stelle alles rund um INSTAR Kameras. Antworten werden live aus dem "
-            "offiziellen INSTAR-Wiki geholt und mit ihren URLs zitiert."
+            "offiziellen INSTAR-Wiki geholt und mit ihren URLs zitiert. Du kannst "
+            "auch Einstellungen deiner eigenen Kamera prüfen oder ändern — jede "
+            "Änderung braucht erst deine Genehmigung."
         ),
         "placeholder": (
-            "Gib hier deine Frage ein, z. B. 'Wie konfiguriere ich den INSTAR MQTT Broker?'"
+            "Gib hier deine Frage ein, z. B. 'Wie konfiguriere ich den INSTAR MQTT "
+            "Broker?' oder 'Schalte Bewegungsfläche 1 ein'"
         ),
         "thinking": "Denke nach",
         "search": "Durchsuche das Wiki",
@@ -107,6 +133,14 @@ STRINGS = {
             "Welches ONVIF-Profil unterstützen INSTAR Kameras?",
             "Welche PoE-Leistung ziehen INSTAR Kameras?",
         ],
+        "approval_title": "Diese Kameraveränderungen genehmigen?",
+        "approval_hint": "Es wurde noch nichts auf die Kamera geschrieben.",
+        "approval_ready": "Plan bereit zur Genehmigung",
+        "approve": "Genehmigen & anwenden",
+        "reject": "Ablehnen",
+        "executing": "Genehmigte Änderungen werden angewendet...",
+        "rejecting": "Plan wird verworfen. Es werden keine Änderungen vorgenommen.",
+        "expires": "Diese Genehmigung läuft in {seconds} Sekunden ab.",
     },
 }
 
@@ -122,6 +156,10 @@ if "messages" not in st.session_state:
 st.session_state.setdefault("lang", "en")
 if st.session_state.lang not in UI_CODES:
     st.session_state.lang = "en"
+# One checkpoint thread per local chat: the agent pauses/resumes per thread.
+st.session_state.setdefault("thread_id", uuid.uuid4().hex)
+# The camera plan awaiting the user's Approve/Reject decision (or None).
+st.session_state.setdefault("pending_approval", None)
 t = STRINGS[st.session_state.lang]
 
 
@@ -140,7 +178,7 @@ def token_stream(events, first_token: str):
     ``st.write_stream`` renders string chunks only, but ``stream_query`` yields
     a mix of ``("status", …)``, ``("token", …)`` and a terminal event. All the
     status hints ("thinking", "search") precede every token by design — the
-    evaluator runs first, then the search rounds, then the final answer streams
+    evaluator runs first, then the tool rounds, then the final answer streams
     — so by the time a generator is handed to ``st.write_stream`` the only
     events worth surfacing are ``token`` (plus the terminal ``done``/``error``).
 
@@ -155,8 +193,73 @@ def token_stream(events, first_token: str):
         elif kind == "error":
             # A mid-stream failure: stop cleanly rather than crash the page.
             return
-        # "done" and any late "status": nothing to display — the answer has
-        # already ended (or is finishing over the wire).
+        # "done", "approval" and any late "status": nothing to display — the
+        # approval case is handled before write_stream, never inside it.
+
+
+def _resume_answer(plan_id: str, decision: str, errors: list[str]) -> Iterator[str]:
+    """Adapt the resumed run's events for ``st.write_stream`` (strings only).
+
+    Errors are collected in ``errors`` and surfaced by the caller as
+    ``st.error`` instead of being swallowed by the text stream.
+    """
+    for kind, payload in resume_query(st.session_state.thread_id, decision, plan_id):
+        if kind == "token":
+            yield payload
+        elif kind == "error":
+            errors.append(str(payload))
+            return
+    # "status" and the terminal "done": no text to stream.
+
+
+def _render_approval_panel(t: dict[str, str]) -> bool:
+    """Render the pending camera plan with Approve / Reject buttons.
+
+    Called on every run in which a plan is still pending (top of the page, so
+    it survives page reloads), and immediately when the turn that produced the
+    plan ends. If the user clicked a button in this run, the decision is
+    consumed: the pending plan is cleared and the resumed run is streamed as
+    the next assistant message. Returns True when a decision was processed.
+    """
+    approval = st.session_state.pending_approval
+    if not isinstance(approval, dict) or not approval.get("plan_id"):
+        return False
+    plan_id = str(approval["plan_id"])
+
+    with st.chat_message("assistant"):
+        st.markdown(f"**{t['approval_title']}**")
+        st.caption(t["approval_hint"])
+        changes = approval.get("changes") or []
+        st.code("\n".join(format_change_lines(changes)), language=None)
+        st.caption(t["expires"].format(seconds=approval.get("expires_in_seconds", "?")))
+        col_approve, col_reject = st.columns(2)
+        approve_clicked = col_approve.button(
+            f":material/thumbs_up: {t['approve']}",
+            key="approve_plan",
+            type="primary",
+            use_container_width=True,
+        )
+        reject_clicked = col_reject.button(
+            f":material/thumbs_down: {t['reject']}",
+            key="reject_plan",
+            type="secondary",
+            use_container_width=True,
+        )
+        if not (approve_clicked or reject_clicked):
+            return False
+        decision = "approve" if approve_clicked else "reject"
+        st.caption(t["executing"] if decision == "approve" else t["rejecting"])
+
+    # The decision is consumed here exactly once.
+    st.session_state.pending_approval = None
+    errors: list[str] = []
+    with st.chat_message("assistant"):
+        response = st.write_stream(_resume_answer(plan_id, decision, errors))
+    if errors:
+        st.error(f"{t['error_prefix']}{errors[0]}")
+    elif response:
+        st.session_state.messages.append({"role": "assistant", "content": response})
+    return True
 
 
 # --------------------------------------------------------------------------- #
@@ -176,7 +279,11 @@ with st.container(horizontal=True, vertical_alignment="bottom"):
         key="lang",  # value seeded via session_state above (avoids the default/state warning)
     )
     if st.button(f":material/refresh: {t['new_chat']}", key="clear", type="secondary"):
+        # A fresh chat also drops any pending approval and starts a new
+        # checkpoint thread, so threads never share state across chats.
         st.session_state.messages = []
+        st.session_state.pending_approval = None
+        st.session_state.thread_id = uuid.uuid4().hex
         st.rerun()
 st.caption(t["language_note"])
 
@@ -191,6 +298,13 @@ t = STRINGS.get(st.session_state.lang, STRINGS["en"])
 for message in st.session_state.messages:
     with st.chat_message(message["role"]):
         st.write(message["content"])
+
+
+# A plan awaiting approval renders with live Approve / Reject buttons in every
+# run (surviving page reloads); the turn handler below re-renders it right away
+# when it first appears, so it is never left dangling without its buttons.
+if st.session_state.pending_approval:
+    _render_approval_panel(t)
 
 
 # Composer. Bottom-pinned; disabled while a response is streaming so the stream
@@ -219,13 +333,15 @@ if prompt and prompt.strip():
     # 2. The assistant's turn: a compact "thinking / searching" cue that shimmers
     #    live as the agent works, then the answer streamed in above the composer.
     with st.chat_message("assistant"):
-        events = stream_query(q)
+        events = stream_query(q, thread_id=st.session_state.thread_id)
 
         # Phase A — surface the agent's status hints ("thinking", "search") live
-        # in the compact expander, up to the first answer token.
+        # in the compact expander, up to the first answer token (or until the
+        # run pauses for an approval decision, or fails).
         status = st.status(f":shimmer[{t['thinking']}]", type="compact")
         first_token = None
         error = None
+        approval = None
         for kind, payload in events:
             if kind == "status":
                 status.update(label=f":shimmer[{t.get(payload, payload)}]")
@@ -235,9 +351,18 @@ if prompt and prompt.strip():
             elif kind == "error":
                 error = payload
                 break
+            elif kind == "approval":
+                approval = payload
+                break
 
         if error is not None:
             status.update(label=f"{t['error_prefix']}{error}", state="error")
+        elif approval is not None:
+            # The run paused with a camera plan: no answer text yet. Park the
+            # plan for the decision and render its panel with the buttons.
+            status.update(label=t["approval_ready"], state="complete")
+            st.session_state.pending_approval = approval
+            _render_approval_panel(t)
         elif first_token is not None:
             status.update(label=t["thought"], state="complete")
         else:

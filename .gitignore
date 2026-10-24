@@ -9,6 +9,9 @@ wheels/
 # Virtual environments
 .venv
 
+# Local configuration (camera credentials! never commit)
+.env
+
 # Go/Wails build caches (GOCACHE / GOMODCACHE / npm cache)
 .cache/
 
