@@ -18,3 +18,5 @@ wheels/
 wails-2.17.0
 wails-binary
 temp
+db/object_detection
+assets/object-detection
