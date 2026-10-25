@@ -262,12 +262,28 @@ def test_validate_changes_accepts_a_section_command_change():
     # the same area proposed twice in one plan
     ([{"command_id": "mdattr", "key": 2, "params": {"enable": "0"}},
       {"command_id": "mdattr", "key": 2, "params": {"s": "10"}}], "duplicate"),
+    # the same flat command proposed twice (fields belong in ONE entry)
+    ([{"command_id": "alarmattr", "params": {"linkperson": "1"}},
+      {"command_id": "alarmattr", "params": {"armed": "1"}}], "duplicate"),
     # not a list at all
     ("not a list", "JSON array"),
 ])
 def test_validate_changes_rejects_invalid_input(bad_changes, error_fragment):
     with pytest.raises(ValueError, match=error_fragment):
         C.validate_changes(bad_changes)
+
+
+def test_validate_changes_accepts_multiple_fields_in_one_flat_entry():
+    # several fields of one command belong in a single entry's "params"
+    valid = C.validate_changes([
+        {"command_id": "odattr", "params": {"enable": "1"}},
+        {"command_id": "alarmattr", "params": {"linkperson": "1", "armed": "1"}},
+    ])
+    assert valid == [
+        {"command_id": "odattr", "key": None, "params": {"enable": "1"}},
+        {"command_id": "alarmattr", "key": None,
+         "params": {"linkperson": "1", "armed": "1"}},
+    ]
 
 
 def test_validate_changes_rejects_bool_values():
@@ -689,21 +705,28 @@ def test_approval_node_rejects_when_there_is_no_pending_plan(monkeypatch):
 
 
 class FakeStructuredLLM:
-    """Stands in for the evaluator's structured-output client."""
+    """Stands in for the evaluator's language client (``bind_tools`` + ``invoke``).
+
+    Answers the way a well-behaved model does: one valid tool call with the
+    schema arguments.
+    """
+
+    def bind_tools(self, tools):
+        # the evaluator pipes it (prompt | client), so return a Runnable
+        from langchain_core.runnables import RunnableLambda
+        return RunnableLambda(self.invoke)
 
     def invoke(self, inputs):
-        return agent.model_schema(
-            language="English language",
-            wiki_base="https://wiki.instar.com/en",
-            wiki_api="https://search.instar.wiki/wiki_en/_search",
-        )
-
-
-def _fake_structured_runnable():
-    # the evaluator chains it as `prompt | client`, so it must be Runnable-like
-    from langchain_core.runnables import RunnableLambda
-
-    return RunnableLambda(FakeStructuredLLM().invoke)
+        from langchain_core.messages import AIMessage
+        return AIMessage(content="", tool_calls=[{
+            "name": "model_schema",
+            "id": "call_eval",
+            "args": {
+                "language": "English language",
+                "wiki_base": "https://wiki.instar.com/en",
+                "wiki_api": "https://search.instar.wiki/wiki_en/_search",
+            },
+        }])
 
 
 class FakeChatLLM:
@@ -758,7 +781,7 @@ def _scripted_llm(investigate_id: str = "mdattr", changes_json: str | None = Non
 
 
 def _patch_graph_llm(monkeypatch, chat):
-    monkeypatch.setattr(agent, "client_with_structured_output", _fake_structured_runnable())
+    monkeypatch.setattr(agent, "evaluator_client", FakeStructuredLLM())
     monkeypatch.setattr(agent, "client", chat)
 
 
@@ -900,6 +923,146 @@ def test_graph_flat_command_flow_odattr(monkeypatch):
     reported = _execution_report(final)
     assert reported["ok"] is True
     assert reported["verification"]["odattr"]["verified"] is True
+
+
+def _propose_only_llm(changes_json: str):
+    """Scripted LLM for an amendment turn: no read, just propose + narration."""
+    from langchain_core.messages import AIMessage
+
+    return FakeChatLLM([
+        AIMessage(content="", tool_calls=[
+            {"name": "propose_device_changes",
+             "args": {"changes_json": changes_json}, "id": "call_propose_only"}]),
+        AIMessage(content="Updated plan is awaiting your approval."),
+    ])
+
+
+# ---------------------------------------------------------------------------
+# stream_query event contract: the approval event arrives AFTER the
+# narration tokens, and the UI adapter must surface it instead of dropping it
+# ---------------------------------------------------------------------------
+
+
+def test_stream_answer_tokens_surfaces_approval_after_text():
+    events = iter([
+        ("token", "I've proposed the following changes."),
+        ("token", " Please press Approve."),
+        ("approval", {"plan_id": "a1b2c3d4e5f6", "changes": []}),
+    ])
+    sink = {}
+
+    assert list(agent.stream_answer_tokens(events, None, sink)) == [
+        "I've proposed the following changes.",
+        " Please press Approve.",
+    ]
+    # the late approval must be handed to the caller, not dropped
+    assert sink.get("approval") == {"plan_id": "a1b2c3d4e5f6", "changes": []}
+
+
+def test_stream_answer_tokens_yields_preconsumed_first_token_first():
+    events = iter([
+        ("token", "second"),
+        ("token", " third"),
+        ("done", "firstsecond third"),
+    ])
+    sink = {}
+
+    assert list(agent.stream_answer_tokens(events, "first", sink)) == [
+        "first",
+        "second",
+        " third",
+    ]
+    assert sink.get("done") == "firstsecond third"
+
+
+def test_stream_answer_tokens_stops_at_error_and_records_it():
+    events = iter([("token", "partial"), ("error", "boom"), ("token", "never")])
+    sink = {}
+
+    assert list(agent.stream_answer_tokens(events, None, sink)) == ["partial"]
+    assert sink.get("error") == "boom"
+
+
+def test_stream_query_yields_approval_after_the_narration_tokens(monkeypatch):
+    """Contract the UI depends on: a proposal turn with narration text ends
+    in the approval event AFTER the tokens. Consume it the way main.py does
+    (Phase A pulls to the first token, Phase B streams the rest) and the late
+    approval must end up in the sink — that is what renders the panel.
+    """
+    fake = FakeDevice({"getodattr": (OD_DISABLED, OD_ENABLED)})
+    monkeypatch.setattr(camera_mod, "_device_request", fake)
+    _patch_graph_llm(monkeypatch, _scripted_llm(
+        investigate_id="odattr",
+        changes_json='[{"command_id": "odattr", "params": {"enable": "1"}}]',
+    ))
+    events = iter(agent.stream_query(
+        "Turn on object detection", thread_id="stream-late-approval-1"))
+
+    # Phase A: consume until the first answer token.
+    first_token = None
+    for kind, payload in events:
+        if kind == "token":
+            first_token = payload
+            break
+        assert kind == "status", f"unexpected event before first token: {kind}"
+    assert first_token == "I prepared a plan. Please review."
+
+    # Phase B: stream the rest; the pause must surface as sink["approval"].
+    sink: dict = {}
+    assert "".join(agent.stream_answer_tokens(events, first_token, sink)) == first_token
+    assert sink.get("done") is None
+    approval = sink.get("approval")
+    assert isinstance(approval, dict) and approval.get("plan_id")
+    assert approval["changes"] == [
+        {"command_id": "odattr", "key": None, "params": {"enable": "1"}}
+    ]
+    # the plan awaits a decision: nothing may have been written to the camera
+    assert fake.writes == []
+
+
+def test_stream_query_new_turn_on_paused_thread_replaces_the_plan(monkeypatch):
+    """The user can amend the plan by chatting while the thread is paused:
+    a fresh run starts, the replacement plan re-pauses the graph, and the
+    approval event carries the NEW plan (merged alarm fields included).
+    """
+    fake = FakeDevice({"getodattr": (OD_DISABLED, OD_ENABLED)})
+    monkeypatch.setattr(camera_mod, "_device_request", fake)
+    thread = "stream-paused-amend"
+
+    changes_1 = (
+        '[{"command_id": "odattr", "params": {"enable": "1"}},'
+        ' {"command_id": "alarmattr", "params": {"linkperson": "1"}}]'
+    )
+    _patch_graph_llm(monkeypatch, _scripted_llm(
+        investigate_id="odattr", changes_json=changes_1))
+    events1 = list(agent.stream_query(
+        "enable object detection and link persons", thread_id=thread))
+    approval1 = [p for k, p in events1 if k == "approval"]
+    assert len(approval1) == 1
+
+    # turn 2 on the PAUSED thread: amend the plan (adds the master alarm).
+    # The model must bundle both alarmattr fields into ONE entry — that is
+    # the validated shape; two alarmattr entries would be a duplicate error.
+    changes_2 = (
+        '[{"command_id": "odattr", "params": {"enable": "1"}},'
+        ' {"command_id": "alarmattr",'
+        '  "params": {"linkperson": "1", "armed": "1"}}]'
+    )
+    _patch_graph_llm(monkeypatch, _propose_only_llm(changes_2))
+    events2 = list(agent.stream_query(
+        "also arm the master alarm", thread_id=thread))
+
+    approval2 = [p for k, p in events2 if k == "approval"]
+    assert len(approval2) == 1
+    assert approval2[0]["plan_id"] != approval1[0]["plan_id"]
+    assert approval2[0]["changes"] == [
+        {"command_id": "odattr", "key": None, "params": {"enable": "1"}},
+        # both alarm fields live in the single alarmattr entry
+        {"command_id": "alarmattr", "key": None, "params": {
+            "linkperson": "1", "armed": "1"}},
+    ]
+    # still nothing written: both plans only ever awaited approval
+    assert fake.writes == []
 
 
 # ---------------------------------------------------------------------------

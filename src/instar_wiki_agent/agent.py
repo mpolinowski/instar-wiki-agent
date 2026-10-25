@@ -5,6 +5,8 @@ This module holds ALL the agent logic:
 * the language-detecting evaluator node,
 * the ReAct ``agent`` / ``tool`` loop,
 * the wiki search/scrape tools,
+* the two codebase tools (``search_codebase`` for the vector search,
+  ``get_code_context`` for the full-function read — both read-only),
 * the two camera tools (``investigate_device`` for reads,
   ``propose_device_changes`` for plan validation - neither writes),
 * the human-approval gate (``approval_node`` pauses the graph via
@@ -57,11 +59,12 @@ from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, ValidationError
 
 from . import camera
+from . import codebase
 from . import commands as C
-from .config import get_settings
+from .config import NO_CAMERA_MESSAGE, get_settings
 
 
 # ---------------------------------------------------------------------------
@@ -119,35 +122,36 @@ client = ChatOpenAI(
     api_key=SecretStr(settings.llm.api_key),
 )
 
-# Structured-output client used by the evaluator to decide language.
-# Two deliberate choices here:
+# Client used by the evaluator to decide the language. Two deliberate
+# choices here:
 #
-# 1. ``method="function_calling"`` (tool calling) is used instead of the
-#    default ``json_schema``: the json_schema path runs through the OpenAI
-#    SDK's ParsedChatCompletion pipeline, whose generic ``parsed`` field ends
-#    up holding our Pydantic model instance. When that SDK model is dumped
-#    (which is what happens inside LangGraph's stream_mode="messages"
-#    context, where an evaluator .invoke() is transparently re-routed through
-#    the streaming API), Pydantic logs a spurious SerializationUnexpectedValue
-#    warning. Tool calling sidesteps that path entirely — the model's tool
-#    arguments are JSON that our schema validates — and it is the same
-#    mechanism the ReAct loop already uses successfully with this Ollama
-#    model.
+# 1. Tool calling via ``bind_tools`` instead of
+#    ``with_structured_output(method="json_schema")``: the json_schema path
+#    runs through the OpenAI SDK's ParsedChatCompletion pipeline, whose
+#    generic ``parsed`` field ends up holding our Pydantic model instance.
+#    When that SDK model is dumped (which is what happens inside LangGraph's
+#    stream_mode="messages" context, where an evaluator .invoke() is
+#    transparently re-routed through the streaming API), Pydantic logs a
+#    spurious SerializationUnexpectedValue warning. Tool calling sidesteps
+#    that path entirely — the model's tool arguments are JSON that our
+#    schema validates — and it is the same mechanism the ReAct loop already
+#    uses successfully with this Ollama model.
 #
 # 2. The evaluator is a deterministic classification call, so it gets a
-#    dedicated zero-temperature client. Measured against the local Ollama
-#    model: at the chat temperature (0.6) it omitted the required tool call
-#    in 7 of 8 runs (a None result crashes the evaluator node); at
-#    temperature 0 it succeeded 8 of 8. The evaluator_node's 3-attempt retry
-#    stays as the safety net.
+#    dedicated zero-temperature client (at the chat temperature it omitted
+#    the required tool call in 7 of 8 runs; a None result crashed the
+#    evaluator node). The temperature alone, however, is NOT sufficient
+#    with the current local qwen build: with the system prompt in place it
+#    answers the language as plain text ("en") without any tool call,
+#    deterministically, at temperature 0 (measured 3/3; temp 0.3/0.6 did
+#    better in ~1 of 9 runs). So ``evaluator_node`` accepts BOTH answer
+#    shapes — a tool call, or a parseable 'de'/'en' in the reply text —
+#    over its 3-attempt budget.
 evaluator_client = ChatOpenAI(
     model=settings.llm.model,
     temperature=0.0,
     base_url=settings.llm.base_url,
     api_key=SecretStr(settings.llm.api_key),
-)
-client_with_structured_output = evaluator_client.with_structured_output(
-    model_schema, method="function_calling"
 )
 
 
@@ -191,6 +195,22 @@ Each entry shows the set/get CGI names, the (optional) group key, and the valid
 range for every field. Only values inside these ranges are accepted.
 """
 
+CODEBASE_RULES = """
+CODEBASE SEARCH (object-detection source code)
+You can also inspect the annotated object-detection source code that ships
+with this app (assets/object-detection):
+
+1. Use search_codebase to find the relevant code sections. Each result gives
+   a file (source), a chunk_index, and a short snippet.
+2. If you need the actual implementation, call get_code_context with the SAME
+   source and chunk_index from one search result - it returns the full
+   function/class behind that snippet. Never quote or explain code you only
+   saw in a snippet.
+3. Cite the file name when you describe internals.
+4. If a tool reports that the codebase index is missing, tell the user the
+   local code index is not built - it is not a network or camera problem.
+"""
+
 
 def _system_prompt(state: graph_schema) -> str:
     """Build the system prompt per call so the reply language mirrors state."""
@@ -199,6 +219,7 @@ def _system_prompt(state: graph_schema) -> str:
         f"{BASE_SYSTEM_PROMPT} Always answer in {language}.\n"
         f"{CAMERA_SYSTEM_RULES}\n"
         + C.command_reference()
+        + CODEBASE_RULES
     )
 
 
@@ -315,6 +336,44 @@ def scrape_wiki_page(url: str) -> str:
         return f"Scrape failed: {exc}"
 
 
+# --- codebase tools (two-stage RAG over the annotated object-detection code) ---
+
+
+@tool
+def search_codebase(query: str, limit: int = 5) -> str:
+    """Search the annotated object-detection source code by meaning (stage 1).
+
+    Takes a natural-language or keyword question about the code and returns
+    the top matching code sections, each with: source (file path),
+    chunk_index, and a short snippet. If you need the full implementation,
+    call get_code_context with the same source + chunk_index (stage 2).
+    """
+    try:
+        hits = codebase.search_code(settings, query=query, k=limit)
+    except codebase.CodebaseError as exc:
+        return json.dumps({"ok": False, "error": str(exc)})
+    if not hits:
+        return f"No code sections found for: {query}"
+    return json.dumps({"ok": True, "results": hits}, ensure_ascii=False, indent=2)
+
+
+@tool
+def get_code_context(source: str, chunk_index: int = 0) -> str:
+    """Read the FULL code behind one search_codebase result (stage 2).
+
+    Returns the complete function/class enclosing the matched chunk (or a
+    character window when the chunk is not inside a def), instead of only
+    the short snippet. Pass back the source + chunk_index exactly as
+    search_codebase returned them.
+    """
+    try:
+        return codebase.get_code_context(
+            settings, source=source, chunk_index=chunk_index
+        )
+    except codebase.CodebaseError as exc:
+        return json.dumps({"ok": False, "error": str(exc)})
+
+
 # --- camera tools (reads + plan validation; writes happen only in the actor) ---
 
 
@@ -336,6 +395,8 @@ def investigate_device(command_id: str) -> str:
                 + ", ".join(sorted(C.COMMANDS_BY_ID)),
             }
         )
+    if not settings.device.configured:
+        return json.dumps({"ok": False, "error": NO_CAMERA_MESSAGE})
     try:
         state = camera.current_state(settings, command_id)
     except Exception as exc:  # noqa: BLE001 - tools report failures as data
@@ -372,11 +433,16 @@ def propose_device_changes(changes_json: str) -> str:
     - group commands must include "key":
       {"command_id": "mdattr", "key": 1, "params": {"enable": "1", "s": "85"}}
       {"command_id": "scheduleex", "key": "planrec", "params": {"week0": "P...96 chars"}}
+    - each command appears AT MOST ONCE per key in a plan: to change several
+      fields of one command, bundle them all into that entry's "params".
+      e.g. {"command_id": "alarmattr", "params": {"linkperson": "1", "armed": "1"}}
 
     This tool NEVER writes to the camera. It returns the validated plan and
     the program pauses; the user must press "Approve" (or "Reject") before
     anything is written to the camera.
     """
+    if not settings.device.configured:
+        return json.dumps({"ok": False, "error": NO_CAMERA_MESSAGE})
     try:
         changes = json.loads(changes_json)
     except json.JSONDecodeError as exc:
@@ -427,6 +493,8 @@ def _tools_for(state: graph_schema) -> dict[str, Any]:
             wiki_base=state["wiki_base"],
         ),
         "scrape_wiki_page": scrape_wiki_page,
+        "search_codebase": search_codebase,
+        "get_code_context": get_code_context,
         "investigate_device": investigate_device,
         "propose_device_changes": propose_device_changes,
     }
@@ -512,6 +580,61 @@ def tool_node(state: graph_schema) -> dict[str, Any]:
     return {"messages": tool_messages, "pending_plan": pending_plan}
 
 
+def _language_from_text(content: Any) -> Literal["German language", "English language"] | None:
+    """Parse a plain-text 'de'/'en' answer into the schema's language value.
+
+    The local model sometimes answers the language question in text instead
+    of via the required tool call (with the current qwen build, reliably,
+    when a system prompt is present). Only standalone tokens count, so a
+    long rambling answer that merely CONTAINS the substrings "de" or "en"
+    cannot misfire.
+    """
+    if isinstance(content, list):
+        # Ollama sometimes returns content as a list of typed parts.
+        content = "".join(
+            part["text"] for part in content
+            if isinstance(part, dict) and "text" in part
+        )
+    if not isinstance(content, str):
+        return None
+    tokens = set(re.split(r"[^a-z]+", content.lower()))
+    if tokens & {"de", "deutsch", "german"}:
+        return "German language"
+    if tokens & {"en", "english"}:
+        return "English language"
+    return None
+
+
+def _evaluation_from_text(content: Any) -> model_schema | None:
+    """Text fallback: build the evaluator result from a plain-text answer."""
+    language = _language_from_text(content)
+    if language is None:
+        return None
+    if language == "German language":
+        wiki_base, wiki_api = settings.wiki.de_base, settings.wiki.de_search
+    else:
+        wiki_base, wiki_api = settings.wiki.en_base, settings.wiki.en_search
+    return model_schema(language=language, wiki_base=wiki_base, wiki_api=wiki_api)
+
+
+def _evaluation_from_tool_calls(response: AIMessage) -> model_schema | None:
+    """Validate the model's tool-call arguments against the evaluator schema."""
+    for call in response.tool_calls or []:
+        args = call.get("args") if isinstance(call, dict) else None
+        if isinstance(args, str):  # some providers hand back a JSON string
+            try:
+                args = json.loads(args)
+            except json.JSONDecodeError:
+                continue
+        if not isinstance(args, dict):
+            continue
+        try:
+            return model_schema(**args)
+        except ValidationError:
+            continue
+    return None
+
+
 def evaluator_node(state: graph_schema) -> dict[str, Any]:
     """Detect the language of the query and pick the matching wiki endpoints.
 
@@ -528,23 +651,27 @@ def evaluator_node(state: graph_schema) -> dict[str, Any]:
          "every other language return 'en'."),
         ("user", query),
     ])
-    chain = prompt | client_with_structured_output
+    chain = prompt | evaluator_client.bind_tools([model_schema])
 
-    # The local model occasionally answers the language question in plain text
-    # and omits the required tool call — the parser then yields None. That
-    # quirk is per-call nondeterminism, so retry a few times before failing
-    # with a message the user can act on (the Rust engine uses the same
-    # 3-attempt budget; see rust_migration.md).
+    # Each attempt accepts BOTH answer shapes (see the evaluator_client
+    # comment above): a tool call validated against the schema, or a
+    # parseable 'de'/'en' in the reply text. The 3-attempt budget stays as
+    # the last resort before a message the user can act on (the Rust engine
+    # mirrors both this fallback and the budget; see rust_migration.md).
     evaluation: model_schema | None = None
     for _attempt in range(3):
         candidate = chain.invoke({"query": query})
-        if isinstance(candidate, model_schema):
-            evaluation = candidate
+        evaluation = (
+            _evaluation_from_tool_calls(candidate)
+            or _evaluation_from_text(candidate.content)
+        )
+        if evaluation is not None:
             break
     if evaluation is None:
         raise RuntimeError(
             "The language-evaluation step did not return a usable result "
-            "after 3 attempts. Check the LLM endpoint and model."
+            "after 3 attempts (no tool call and no parseable 'de'/'en' "
+            "text). Check the LLM endpoint and model."
         )
 
     # The detected language is the single source of truth. The wiki endpoints
@@ -865,6 +992,11 @@ def stream_query(query: str, thread_id: str | None = None) -> Iterator[tuple[str
       human decision; payload carries ``plan_id``, ``changes``, ... Resume with
       :func:`resume_query` using the same thread id and this ``plan_id``.
     * ``("error", text)`` - the run failed; payload is the error description.
+
+    Ordering is not guaranteed: a turn that proposes a plan usually ends with
+    the model's narration tokens FIRST (it explains the plan), and only then
+    the ``("approval", ...)`` event. Consumers that render progressively must
+    therefore watch for a late ``approval`` — see :func:`stream_answer_tokens`.
     """
     config = _config(thread_id or settings.thread_id)
     full: list[str] = []
@@ -922,6 +1054,37 @@ def resume_query(
     yield ("done", "".join(full))
 
 
+def stream_answer_tokens(
+    events: Iterator[tuple[str, Any]],
+    first_token: str | None,
+    sink: dict[str, Any],
+) -> Iterator[str]:
+    """Yield the answer tokens of a stream for progressive UI rendering.
+
+    ``events`` is a (possibly already partially consumed) ``stream_query`` /
+    ``resume_query`` event iterator; ``first_token`` is the first token the
+    caller already pulled during its own "thinking" phase and is yielded
+    first, so nothing is dropped and nothing is duplicated.
+
+    Iteration stops at the first terminal event, whose payload is recorded in
+    ``sink`` under the event's kind (``"approval"``, ``"error"`` or
+    ``"done"``). The caller must check ``sink`` once the stream is exhausted
+    and react — most importantly to a ``sink["approval"]``, which is the NORMAL
+    case for a proposal turn (the model narrates the plan as answer text and
+    the graph pauses only afterwards). Dropping late events is exactly what
+    made approval panels stop appearing.
+    """
+    if first_token is not None:
+        yield first_token
+    for kind, payload in events:
+        if kind == "token":
+            yield payload
+        elif kind in ("approval", "error", "done"):
+            sink[kind] = payload
+            return
+        # Any late "status": transient, nothing to render.
+
+
 __all__ = [
     "APPROVAL_PAYLOAD_TYPE",
     "ApprovalPending",
@@ -932,5 +1095,6 @@ __all__ = [
     "run_query",
     "resume_query",
     "settings",
+    "stream_answer_tokens",
     "stream_query",
 ]

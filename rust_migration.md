@@ -282,6 +282,9 @@ Effort is a rough estimate for the *core* code (not polish).
 7. Port `evaluator_node` → `run_evaluator(query) -> (language, endpoints)`
    using the `set_language` tool + `tool_choice: "required"` (exact prompt,
    enum values, and the *derived-endpoints* rule from §4.3).
+   Leniency parity: the Python reference also accepts a bare `de`/`en` text
+   answer (the local model drops the mandatory tool call — see README); the
+   Rust side keeps `tool_choice: "required"` plus the 3-attempt retry.
 8. Port `agent_node` → one streamed call with the per-invocation tool schemas
    (search tool args = only `query`, `limit`; same docstrings as tool
    descriptions), fresh system prompt per call ("Always answer in …").
@@ -397,8 +400,10 @@ Effort is a rough estimate for the *core* code (not polish).
      `INSTAR_SEARCH_EN/DE`, `LLM_MODEL/LLM_BASE_URL[, LLM_API_KEY]`), same
      validation rules, same default (`max_plan_age_seconds = 600`). At config
      time: reject path/queries/credentials embedded in the device base URL.
-     Ship a `.env.example`; the app must fail with a readable error listing
-     the missing keys.
+     The device section is **optional**: a missing `INSTAR_DEVICE_URL`
+     produces an unconfigured device — never a config error — and the app
+     starts camera-less. Ship a `.env.example`; the app must fail with a
+     readable error listing the missing keys (wiki + LLM only).
  30. `core/agent.rs`: the loop gains two **read-only** tool branches —
      `investigate_device` (GET only) and `propose_device_changes`
      (parse → `validate_changes` → build `{plan_id, changes, created_at}`;
@@ -436,9 +441,106 @@ Effort is a rough estimate for the *core* code (not polish).
  34. Live check against the real camera (same as the Python app):
      investigate → propose → panel → approve → verified report; then reject a
      fresh plan → camera state unchanged (read before/after).
+ 35. **Optional camera** (parity with the Python change, 2026-10-24): with
+     `device = None` in config, both camera tools must answer with a single
+     structured, non-crashing error — `{"ok": false, "error": "No camera is
+     configured. Set INSTAR_DEVICE_URL …"}` — and the approval flow must be
+     unreachable (no proposal can ever be built). `execute_plan` gets the
+     same guard as a last line of defence (an approved plan executed against
+     an unconfigured camera reports a clean failure, written nothing).
+     Tests: both tools with `device = None` return the message; an
+     unconfigured camera never emits a request to the wiremock.
      *Exit criterion:* wiremock suite green with the zero-writes-before /
      single-write-after invariants, plus one live approve and one live
      reject with the camera verified unchanged.
+
+ ### Phase 9 — Codebase RAG tools (object-detection source search) (1–2 days)
+ Python first, per parity policy (2026-10-24). Two read-only tools, same
+ two-stage pattern as wiki search → scrape:
+
+   - `search_codebase(query, limit)` — stage 1: vector similarity search
+     over the chunked, human-annotated object-detection source
+     (`assets/object-detection`, ~620 chunks). Returns `{source,
+     chunk_index, start_index, snippet}` per hit, plus `ok`.
+   - `get_code_context(source, chunk_index)` — stage 2: "slow but complete".
+     Resolves the file (stored `absolute_path`, then the local assets
+     fallback) and returns the FULL enclosing function/class (AST span) or a
+     character-window fallback — capped at 12k chars.
+
+   The Python ingest script (`scripts/build_code_db.py`) stays Python-only
+   and is deliberately NOT ported (it only runs when the source changes).
+   Steps:
+
+ 36. **Index format decision (spike, one morning, cap it).** The Python side
+     reads a Chroma collection (SQLite + HNSW binary) and embeds the query
+     with Ollama (`qwen3-embedding:0.6b`, OpenAI-compatible API). Options:
+     **(a) read the Chroma files directly in Rust** — SQLite for the
+     metadata, vectors from the HNSW blob, brute-force cosine rank in
+     memory (~600 vectors × 1024-d floats = ~2.5 MB; a simple kNN is fine,
+     no ANN needed). Risk: Chroma's persistence layout is an internal format
+     that can shift between chromadb versions — pin the writer version and
+     gate on a snapshot test against a real `db/` directory.
+     **(b) exporter (recommended default): a static, versioned JSON
+     artifact** `{"format": "instar.codeindex", "format_version": 1,
+     "chunks": [{source, absolute_path, language, chunk_index, start_index,
+     snippet, enclosing}], "vectors": vec2d}` — **implemented** as
+     `scripts/export_code_index.py` (one-shot step after
+     `scripts/build_code_db.py`; output already generated at
+     `db/object_detection/code_index.json`, 621 chunks / 1024-d, gitignored
+     like the index). Rust loads the artifact read-only, embeds the query
+     via the existing Ollama client, and ranks by cosine similarity. No
+     SQLite in the app, layout under our control, rebuild is a
+     Python-side concern. `enclosing` carries each chunk's precomputed
+     def/class line span (or null) from the same code the runtime uses —
+     see step 38. **Default: (b); revisit to (a) only if the exporter
+     proves awkward to regenerate.**
+ 37. `core/codebase.rs` — mirror of `codebase.py`: `search_code` (embed
+     query via Ollama embeddings endpoint → cosine rank → same JSON shape as
+     the Python tool: `{"ok": true, "results": [{source, chunk_index,
+     start_index, snippet}]}`); `get_code_context` (resolve file → enclosing
+     block → window fallback, 12k cap). Errors are the same readable strings
+     ("index not found / not bundled", "no chunk found — run search first",
+     "source file not on disk") so model behaviour matches across languages.
+ 38. **Parent-block extraction in Rust — slice the precomputed span, no
+     AST port.** The artifact's `enclosing` field carries each chunk's
+     enclosing `def`/`async def`/`class` line span (`{kind, name,
+     start_line, end_line}`, or null) computed by the SAME
+     `codebase.enclosing_span` the Python runtime uses, so the Rust app
+     does NOT port the AST logic: `get_code_context` slices
+     `lines[start_line-1 .. end_line]` from the resolved file (same header
+     format, 12k cap), and a null span means the character window around
+     `start_index`, ported from `codebase._window_around` (plain
+     arithmetic, no parser). A deterministic line scanner mimicking AST
+     line spans (a `def`/`class` line at indentation `n` owning the lines
+     below while indentation stays `> n`) is optional extra safety only —
+     if kept, unit-test it against the artifact's spans, which the
+     exporter generated with the Python side. Non-Python files (Dockerfile,
+     README) and syntax-error files land on the window path, exactly as in
+     Python.
+ 39. Config + bundling: add `CODE_ASSETS_DIR` (where the bundled annotated
+     assets live next to `resources/` in the Tauri bundle) and keep the
+     stored-`absolute_path`-first, configured-dir-fallback order. The
+     embedding model stays the Ollama `qwen3-embedding:0.6b` via
+     `LLM_BASE_URL` (same single Ollama server); no new network dependency.
+     Missing index/model → the two tools return the readable "not built"
+     message instead of crashing; Ollama-down mid-call → the standard
+     LLM-error UX from §5, Phase 4.
+ 40. Tests (wiremock Ollama + scripted LLM):
+     - `search_codebase` returns the canned vector ranking in the exact JSON
+       shape (including `ok`, `snippet` length, `chunk_index`);
+     - `get_code_context` delivers the full function for a fixture hit and
+       the window for a module-level offset, capped at 12k chars;
+     - the scripted-LLM two-step turn (`search_codebase` →
+       `get_code_context` with the same `source` + `chunk_index`) runs in
+       order and the final answer cites the file name (prompt rule 3);
+     - no-crash matrix: index missing, file missing, no chunk for the pair,
+       Ollama embeddings endpoint down — each yields the matching readable
+       tool error, the turn still terminates with `error`, never a panic.
+     *Exit criterion:* step 40 suite green + step 38 span-slice check green +
+     one live query where Python and Rust return the same top-k files (same
+     Ollama model, same query) and both deliver the same full function for
+     the top hit.
+
 
 ## 6. Risks & open questions (defaults in bold)
 
@@ -478,6 +580,13 @@ Effort is a rough estimate for the *core* code (not polish).
 9. **Secret handling:** none needed — Ollama is local, the API key is the
    dummy string `"ollama"` (keep the same dummy value so request payloads
    compare).
+10. **Code-index format drift (Phase 9).** Chroma's SQLite + HNSW blob layout
+   is an internal format that can change between `chromadb` releases, and
+   the Rust app must not have to care. **Mitigation:** default to the
+   self-describing static artifact (Phase 9 step 36 option (b)), pin
+   `chromadb` (currently 1.5.9 via `langchain-chroma 1.1.0`) in `uv.lock`,
+   and re-verify the snapshot test whenever `scripts/build_code_db.py` runs
+   against a newer chromadb.
 
 ## 7. Dependencies to add (Phase 1 step 2)
 
@@ -494,6 +603,7 @@ Rust (`src-tauri/Cargo.toml`) — all standard, stable crates:
 | `futures-util` (or `async-stream`) | stream combinators in `llm.rs`/`agent.rs` | only if SSE crate needs it |
 | `serde`/`serde_json` | already present (boilerplate) | — |
 | `wiremock` (dev) | mock Ollama/ES in tests | dev-dependency only |
+| `ndarray` (optional, Phase 9) | cosine ranking for codebase search | hand-rolled ~30-line dot product over ~600 f64 vectors also works — decide in Phase 9 step 36 |
 
 Frontend (`package.json`):
 

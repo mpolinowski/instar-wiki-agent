@@ -25,7 +25,7 @@ import urllib.request
 from typing import Any
 
 from . import commands as C
-from .config import Settings
+from .config import NO_CAMERA_MESSAGE, Settings
 
 # All device traffic uses this fixed CGI path. The parameter name/value come
 # from the static registry - never from the model.
@@ -82,10 +82,13 @@ def current_state(settings: Settings, command_id: str) -> dict[str, Any]:
 def _device_request(settings: Settings, path: str, params: dict[str, str]) -> str:
     """GET a fixed CGI path on the camera with basic auth.
 
-    Raises ``RuntimeError`` on empty or non-200 responses - the camera answers
-    unauthenticated requests with an empty 200 body, which must be treated as
-    a failure instead of fed to callers as empty state.
+    Raises ``RuntimeError`` on an unconfigured camera, on empty or non-200
+    responses - the camera answers unauthenticated requests with an empty 200
+    body, which must be treated as a failure instead of fed to callers as
+    empty state.
     """
+    if not settings.device.configured:
+        raise RuntimeError(NO_CAMERA_MESSAGE)
     if not path.startswith("/") or path.startswith("//"):
         raise ValueError(f"Invalid CGI path: {path!r}")
 

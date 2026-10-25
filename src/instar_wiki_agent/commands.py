@@ -508,7 +508,8 @@ def validate_changes(changes: Any) -> list[dict[str, Any]]:
     Each raw change is ``{"command_id": id, "key"?: k, "params": {field: val}}``.
     Group-scoped commands require a valid ``key`` (area number or section
     label); flat commands must not carry one. A command may appear once per
-    key (flat commands once total) per plan.
+    key (flat commands once total) per plan — bundle all of a command's
+    fields into that single entry's ``params``.
 
     Raises ``ValueError`` with an actionable message on any problem.
     """
@@ -545,7 +546,8 @@ def validate_changes(changes: Any) -> list[dict[str, Any]]:
             if pair in seen:
                 raise ValueError(
                     f"Change {index}: duplicate change for {command_id} "
-                    f"{command.key_field}={key}"
+                    f"{command.key_field}={key} - put all fields for that key "
+                    f"into one entry's \"params\""
                 )
             seen.add(pair)
         else:
@@ -554,7 +556,10 @@ def validate_changes(changes: Any) -> list[dict[str, Any]]:
                     f"Change {index} ({command_id}): is a flat command and takes no key"
                 )
             if (command_id, None) in seen:
-                raise ValueError(f"Change {index}: duplicate change for {command_id}")
+                raise ValueError(
+                    f"Change {index}: duplicate change for {command_id} - put all "
+                    f"its fields into one entry's \"params\""
+                )
             seen.add((command_id, None))
 
         params = command.validate_params(change.get("params"))

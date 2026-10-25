@@ -50,9 +50,12 @@ Every turn drives the same hand-rolled ReAct loop as the Python reference
    - `scrape_wiki_page(url)` — fetch a `wiki.instar.com` page and return its
      visible text.
 The Python reference additionally implements **camera device
-   settings** (“investigate → propose → approve → verified
-   apply”) on top of this; that layer is not in the Rust engine yet and is
-   planned in `rust_migration.md`, Phase 8.
+   settings** ("investigate → propose → approve → verified
+   apply", fully optional — see below) and **codebase source search**
+   (two-stage RAG over the annotated object-detection code — stage 1 vector
+   search, stage 2 full-function read) on top of this; neither layer is in
+   the Rust engine yet and is planned in `rust_migration.md`, Phase 8
+   (camera) and Phase 9 (codebase search).
 3. **Event stream** — the UI consumes a fixed event protocol:
    `status/thinking` first, `status/search` cues, then `token` pieces, and
    **exactly one terminal** last — `done` (whose text is the
@@ -60,12 +63,20 @@ The Python reference additionally implements **camera device
    assistant message.
 
 One deliberate hardening over the reference: the Rust evaluator retries up
-to 3 attempts with an English fallback. When the camera layer was ported to
-the Python side, the evaluator turned out to be the flake source in the
-first place (the local model drops the mandatory tool call at the chat
-temperature — 1/8 runs vs 8/8 at temperature 0), so the Python reference
-now uses a dedicated zero-temperature evaluator client **and** the same
-3-attempt retry; the crash is gone and both sides are hard the same way.
+to 3 attempts with an English fallback, enforcing the tool call via
+`tool_choice: "required"`. When the camera layer was ported to the Python
+side, the evaluator turned out to be the flake source in the first place,
+and harder than temperature could fix: the local model drops the mandatory
+tool call at the chat temperature (1/8 runs vs 8/8 at temperature 0) and,
+with the current qwen build, **reliably answers the language as plain text
+instead of a tool call when a system prompt is present — even at
+temperature 0** (measured 3/3). So the Python reference now uses a
+dedicated zero-temperature evaluator client **and** accepts BOTH answer
+shapes in each of its 3 attempts — a valid tool call, *or* a standalone
+`de`/`en` token in the reply text; the crash is gone and both sides are
+hard the same way (the Rust side's `tool_choice: "required"` makes the
+text shape merely an addition of leniency for Python's looser local
+model).
 (`rust_migration_report.md`, Phase 6, still contains two live recordings of
 the original flake.)
 
@@ -132,6 +143,7 @@ src/instar_wiki_agent/
 ├── config.py     typed, env-driven settings (device, wiki EN/DE, LLM)
 ├── commands.py   the camera command registry + validation (source of truth)
 ├── camera.py     device I/O: parsers, reads, merged writes, read-back verify
+├── codebase.py   codebase RAG: stage-1 vector search + stage-2 full-function read
 ├── main.py       the Streamlit UI (imports only from agent.py)
 └── __init__.py   a launcher for the UI (console: `instar-wiki-agent`)
 ```
@@ -142,14 +154,14 @@ All configuration — camera, wiki, LLM — is read from environment variables
 (no hardcoded endpoints or credentials). Bootstrap from the sample:
 
 ```bash
-cp .env.example .env    # then fill in your camera + LLM endpoints
+cp .env.example .env    # fill in your LLM settings; camera + code index are optional
 ```
 
 | Variable | Required | Meaning |
 |---|---|---|
-| `INSTAR_DEVICE_URL` | yes | Camera base URL, e.g. `http://192.168.2.224` (no path, no embedded credentials) |
-| `INSTAR_DEVICE_USERNAME` | yes | Camera web login |
-| `INSTAR_DEVICE_PASSWORD` | yes | Camera web login |
+| `INSTAR_DEVICE_URL` | **optional** | Camera base URL, e.g. `http://192.168.2.224` (no path, no embedded credentials). If missing (or the camera is unreachable), the camera tools answer "no camera configured" instead of the app failing |
+| `INSTAR_DEVICE_USERNAME` | **optional** | Camera web login |
+| `INSTAR_DEVICE_PASSWORD` | **optional** | Camera web login |
 | `INSTAR_WIKI_BASE_EN` | yes | EN wiki base, e.g. `https://wiki.instar.com/en` |
 | `INSTAR_WIKI_BASE_DE` | yes | DE wiki base, e.g. `https://wiki.instar.com/de` |
 | `INSTAR_SEARCH_EN` | yes | EN Elasticsearch `_search` endpoint |
@@ -157,6 +169,11 @@ cp .env.example .env    # then fill in your camera + LLM endpoints
 | `LLM_MODEL` | yes | Ollama model name (e.g. `qwen3.8:latest`) |
 | `LLM_BASE_URL` | yes | OpenAI-compatible base (default Ollama: `http://localhost:11434/v1`) |
 | `LLM_API_KEY` | no | dummy string for local Ollama (defaults to `ollama`) |
+| `CODE_COLLECTION` | no | Chroma collection name (default `object_detection`) |
+| `CODE_EMBEDDING_MODEL` | no | embedding model on the Ollama server (default `qwen3-embedding:0.6b`) |
+| `CODE_DB_DIR` | no | index directory (default `<root>/db/object_detection`) |
+| `CODE_ASSETS_DIR` | no | annotated assets root used as fallback for stored file paths (default `<root>/assets/object-detection`) |
+| `CODE_EMBEDDING_BASE_URL` | no | embeddings endpoint (default: `LLM_BASE_URL`) |
 
 `INSTAR_WIKI_*` are split EN/DE on purpose — unlike a single wiki pair, the
 bilingual agent routes German queries to the German wiki and everything else
@@ -166,7 +183,9 @@ same base.
 ### Camera configuration (with approval gate)
 
 Besides wiki Q&A the Python agent can inspect — and, **only with your
-explicit approval**, change — settings on your own camera:
+explicit approval**, change — settings on your own camera. The camera is
+**optional**: without `INSTAR_DEVICE_URL` the app still runs, and the two
+camera tools simply answer "no camera is configured" — nothing crashes.
 
 - `investigate_device(command_id)` — **read-only**: fetches the current
   value of one setting (motion areas, schedules, alarms, …) from the 22-command
@@ -186,6 +205,34 @@ The Streamlit UI keeps one checkpoint **thread per chat**: "New chat" clears
 pending approvals and starts a fresh thread, so a decision can never apply
 to a different conversation's plan.
 
+### Codebase search (two-stage RAG over the annotated object-detection code)
+
+The agent can also answer questions about the object-detection pipeline
+implementation itself, served by a local vector index over the *human
+annotated* source code in `assets/object-detection/` (docstrings on every
+module/function). Same two-stage pattern as wiki search → scrape:
+
+- `search_codebase(query, limit)` — stage 1, "quick": similarity search over
+  the chunked source (Chroma at `db/object_detection`, embeddings by the
+  local Ollama model `qwen3-embedding:0.6b`). Returns file, chunk index, and
+  a snippet per hit.
+- `get_code_context(source, chunk_index)` — stage 2, "slow but complete":
+  resolves the file on disk and returns the **full enclosing function/class**
+  of that chunk (character-window fallback when the chunk is not inside a
+  def), capped at 12k chars.
+
+If the index is missing or broken the tools answer with a readable error
+(naming `scripts/build_code_db.py`) instead of failing the turn. Rebuilding
+the index (first run, or after the annotated source changes):
+
+```bash
+.venv/bin/python scripts/build_code_db.py   # needs Ollama + qwen3-embedding:0.6b
+```
+
+Note: the index build is Python-only and intentionally **not** ported to
+Rust — the Rust app will consume a static artifact generated once (see
+`rust_migration.md`, Phase 9).
+
 Requirements: Python 3.14 (see `.python-version`) and `uv`, plus the
 Ollama + network requirements above.
 
@@ -199,6 +246,7 @@ Tests (the camera suite uses pytest — it's a dev dependency via `uv sync`):
 ```bash
 .venv/bin/python tests/test_main.py                              # headless UI smoke tests (agent mocked, no network)
 .venv/bin/python -m pytest tests/test_camera.py -q              # parsers, validation, approval gate, full graph flows (fake camera, no writes)
+.venv/bin/python -m pytest tests/test_codebase.py -q            # codebase RAG layer + optional-camera behaviour (offline, no Ollama)
 .venv/bin/python tests/e2e_live.py                               # live end-to-end query (needs Ollama + network)
 ```
 
@@ -245,8 +293,14 @@ for kind, payload in resume_query(thread_id="my-chat", decision="approve",
 │   │           ├── commands.rs      IPC surface (stream_ask, open_url)
 │   │           └── bin/ab_parity.rs A/B parity driver binary
 │   └── instar_wiki_agent/           Python reference (agent.py, Streamlit main.py)
+├── assets/object-detection/         the annotated source the code tools read
+├── db/object_detection/             Chroma vector index over that source
+├── scripts/
+│   └── build_code_db.py             (re)builds db/ from assets/ (Ollama required)
 ├── tests/
 │   ├── test_main.py                 reference UI smoke tests (headless)
+│   ├── test_camera.py               camera: parsers, gate, graph flows (fake camera)
+│   ├── test_codebase.py             codebase RAG layer + optional camera (offline)
 │   ├── e2e_live.py                  reference live end-to-end check
 │   ├── ab_parity.py                 A/B parity driver (both sides, live)
 │   └── reference_transcripts/       A/B transcripts (full event streams)

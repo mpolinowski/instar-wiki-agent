@@ -24,8 +24,11 @@ Streamlit primitives (no hand-rolled HTML/CSS):
 Device writes are gated behind an explicit approval: when the agent pauses
 with a proposed configuration, the plan is rendered as its own panel with
 Approve / Reject buttons (``key="approve_plan"`` / ``key="reject_plan"``).
-Clicking one clears the pending plan and streams the resumed run as the next
-assistant message.
+The model usually narrates the plan as a normal answer first and the graph
+pauses only afterwards, so the late ``approval`` event is captured out of the
+token stream (``agent.stream_answer_tokens``) and the panel is rendered right
+after the streamed text. Clicking a button clears the pending plan and streams
+the resumed run as the next assistant message.
 
 The page uses Material Symbols icons instead of emoji, and the dark look comes
 from ``.streamlit/config.toml`` rather than inline CSS.
@@ -43,7 +46,7 @@ from collections.abc import Iterator
 
 import streamlit as st
 
-from instar_wiki_agent.agent import resume_query, stream_query
+from instar_wiki_agent.agent import resume_query, stream_answer_tokens, stream_query
 from instar_wiki_agent.commands import format_change_lines
 
 
@@ -172,44 +175,20 @@ def lang_options(code: str) -> str:
     return "English" if code == "en" else "German"
 
 
-def token_stream(events, first_token: str):
-    """Adapt the agent's ``(kind, payload)`` event stream for ``st.write_stream``.
+def _resume_answer(
+    plan_id: str, decision: str, sink: dict
+) -> Iterator[str]:
+    """Stream the resumed run's answer tokens for ``st.write_stream``.
 
-    ``st.write_stream`` renders string chunks only, but ``stream_query`` yields
-    a mix of ``("status", …)``, ``("token", …)`` and a terminal event. All the
-    status hints ("thinking", "search") precede every token by design — the
-    evaluator runs first, then the tool rounds, then the final answer streams
-    — so by the time a generator is handed to ``st.write_stream`` the only
-    events worth surfacing are ``token`` (plus the terminal ``done``/``error``).
-
-    ``first_token`` is the first answer token already pulled in the preceding
-    "thinking" phase; the rest are resumed from the same, partially-consumed
-    ``events`` generator, so nothing is dropped and nothing is duplicated.
+    Terminal events are recorded in ``sink`` (see ``stream_answer_tokens``);
+    in particular a resumed run can pause again on a NEW plan (``sink``
+    gains ``"approval"``), which the caller renders as a fresh panel.
     """
-    yield first_token
-    for kind, payload in events:
-        if kind == "token":
-            yield payload
-        elif kind == "error":
-            # A mid-stream failure: stop cleanly rather than crash the page.
-            return
-        # "done", "approval" and any late "status": nothing to display — the
-        # approval case is handled before write_stream, never inside it.
-
-
-def _resume_answer(plan_id: str, decision: str, errors: list[str]) -> Iterator[str]:
-    """Adapt the resumed run's events for ``st.write_stream`` (strings only).
-
-    Errors are collected in ``errors`` and surfaced by the caller as
-    ``st.error`` instead of being swallowed by the text stream.
-    """
-    for kind, payload in resume_query(st.session_state.thread_id, decision, plan_id):
-        if kind == "token":
-            yield payload
-        elif kind == "error":
-            errors.append(str(payload))
-            return
-    # "status" and the terminal "done": no text to stream.
+    yield from stream_answer_tokens(
+        resume_query(st.session_state.thread_id, decision, plan_id),
+        None,
+        sink,
+    )
 
 
 def _render_approval_panel(t: dict[str, str]) -> bool:
@@ -252,13 +231,18 @@ def _render_approval_panel(t: dict[str, str]) -> bool:
 
     # The decision is consumed here exactly once.
     st.session_state.pending_approval = None
-    errors: list[str] = []
+    sink: dict = {}
     with st.chat_message("assistant"):
-        response = st.write_stream(_resume_answer(plan_id, decision, errors))
-    if errors:
-        st.error(f"{t['error_prefix']}{errors[0]}")
+        response = st.write_stream(_resume_answer(plan_id, decision, sink))
+    if sink.get("error") is not None:
+        st.error(f"{t['error_prefix']}{sink['error']}")
     elif response:
         st.session_state.messages.append({"role": "assistant", "content": response})
+    if sink.get("approval") is not None:
+        # The resumed run paused on a NEW plan (the model re-proposed after
+        # the decision): park it and render its panel for the replacement.
+        st.session_state.pending_approval = sink["approval"]
+        _render_approval_panel(t)
     return True
 
 
@@ -369,8 +353,21 @@ if prompt and prompt.strip():
             # The run finished without producing any answer text.
             status.update(label=t["no_response"], state="complete")
 
-        # Phase B — stream the already-started answer token-by-token.
+        # Phase B — stream the already-started answer token-by-token. The turn
+        # may STILL pause for approval after these tokens (the model narrates
+        # the plan first, the graph pauses after), so capture the late
+        # terminal event in ``sink`` and act on it once the stream is done.
         if first_token is not None:
-            response = st.write_stream(token_stream(events, first_token))
+            sink: dict = {}
+            response = st.write_stream(
+                stream_answer_tokens(events, first_token, sink)
+            )
             if response:
                 st.session_state.messages.append({"role": "assistant", "content": response})
+            if sink.get("error") is not None:
+                st.error(f"{t['error_prefix']}{sink['error']}")
+            if sink.get("approval") is not None:
+                # The run paused with a camera plan after the narration: park
+                # it and render the panel with its Approve / Reject buttons.
+                st.session_state.pending_approval = sink["approval"]
+                _render_approval_panel(t)
