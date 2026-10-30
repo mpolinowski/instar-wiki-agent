@@ -1218,3 +1218,102 @@ session ends, so the next session resumes from a file, not from memory.*
   different release points. And the test DOM taught its lessons: two
   collisions (`jest-dom` matchers, `role="status"` reuse) from assuming a
   richer test environment than this one has.
+
+### Step 6 — Invariant suite (wiremock camera + scripted LLM) + optional camera ✅ DONE 2026-10-31
+
+- **Delivered**
+  - A coverage audit of every Step-6 bullet against the suite as it stood
+    after Step 4: the invariants were almost all pinned — engine-level
+    gate tests (`resolve_*`), the odattr flat E2E (Step 4), the
+    `execute_plan_*` suite (exact merged param sets, read-failure,
+    partial-write, verification mismatch), the `device_request` hard-error
+    pins (non-200 / empty body / bad CGI path), and the four unconfigured
+    camera guards (investigate / propose / execute / read). The real
+    gaps were the two Python graph-level flows that had no E2E twin yet:
+    `test_graph_approve_flow_writes_exactly_once_and_verifies` (the GROUP
+    command through the whole flow) and
+    `test_graph_reject_flow_writes_nothing` (the reject flow).
+  - `core/agent.rs` E2E #1 — `approve_flow_group_plan_merges_the_full_
+    field_set_and_verifies`: mirrors the Python approve graph test
+    end-to-end. Scripted LLM (5 mocks, wiremock registration order):
+    evaluator → `investigate_device("mdattr")` →
+    `propose_device_changes` (area 1, `enable=1`) → pre-pause narration →
+    result narration. Stateful wiremock camera (area 1 `enable=0`→`1` on
+    the first `set*`, the `mdattr_body` shape inlined because the camera.rs
+    helper is test-private). Chain asserted on the wire: turn 1 parks at
+    `Approval` with the exact validated plan → **zero `set*` requests
+    before the decision** (the Step-6 invariant, measured, not inferred)
+    + exactly one investigation read → core `resolve("approve")` →
+    report `ok:true`, `results [mdattr/1 applied]`, verification entry
+    `verified:true` with `expected == got == {enable:1}` → the shell's
+    ground-truth user push mirrored verbatim → `finish_turn` → exactly
+    `[Token, Done]` → **exactly ONE write**, its query percent-decoded to
+    the EXACT 13-field golden set (`cmd=setmdattr` + area + enable + the
+    9 fields carried through from the read, byte-for-byte) → **exactly 3
+    reads** (investigate + current-state + read-back — Python's read
+    count, parity) → a second decision (any) → `rejected` / no state /
+    still exactly one write.
+  - `core/agent.rs` E2E #2 — `reject_flow_never_writes_and_narrates_the_
+    decline`: mirrors `test_graph_reject_flow_writes_nothing`. Same group
+    plan, static camera (disabled, never changes). Decided `reject`:
+    `Final { status: "rejected", report: None, state: Some }` — and,
+    crucially, the shell does NOT push ground truth on the rejected path
+    (mirrors `resolve_approval_run`), so `finish_turn` runs on the paused
+    conversation alone and the model narrates the refusal → exactly
+    `[Token, Done]`. On the wire: **zero `set*` requests in the ENTIRE
+    flow**, exactly ONE read (the investigation — the actor never ran,
+    exactly Python's `len(fake.reads) == 1`), and the plan CONSUMED — a
+    second decision, whatever it says, finds nothing parked and writes
+    nothing.
+  - `core/agent.rs` test helper: `parse_write_query` — takes a wiremock
+    request and returns its query as a decoded field map (percent-decode
+    + `k=v` split), the same unescape rules as `camera.rs`'s
+    `parse_query`, copied into the agent test module because that helper
+    sits in camera's private test scope.
+  - `rust_migration.md` Step 6: heading flipped to ✅ with the delivered
+    block — a bullet-by-bullet coverage audit (so the record shows WHY each
+    invariant is considered pinned, and by which test) + the 2 new E2E
+    tests + exit evidence (cargo 106/106, npm 12/12 + build clean, Python
+    trio 93 passed / 1 skipped).
+- **Green gate**
+  - `cargo test --lib`: 106 passed / 0 failed (104 baseline + 2 new E2E).
+    `cargo build`: clean, no warnings.
+  - `npm test`: 12 passed; `npm run build`: clean, no TS errors
+    (unchanged from Step 5 — no TS touched this step).
+  - Python parity trio: 93 passed, 1 skipped (live-camera test), 1 warning.
+- **Issues + time**
+  1. **The audit came first, and it almost made the step a no-op.** Steps
+     3–4 had already pinned most of these invariants (engine gate tests +
+     the odattr E2E), so before writing anything I went bullet-by-bullet
+     through the plan and checked which test owned which invariant. Two
+     bullets turned out to have a *flow-level* gap even though the
+     *engine-level* behavior was covered — the group-command approve flow
+     (read count + merged write measured over the whole run, not just the
+     `execute_plan` call) and the reject flow (zero writes + the
+     no-ground-truth-push nuance on the reject path). That distinction —
+     "covered at the unit boundary" vs "covered across the whole flow" —
+     is exactly what this step exists to close.
+  2. **`mdattr_body` is test-private in `camera.rs`.** The two new E2E
+     tests needed the same camera body shape. Rather than reaching into
+     another module's private test scope (or `pub(crate)`-ing a test-only
+     helper, which I'd rather not do), they define the body locally — same
+     tradeoff the Step 4 odattr E2E made, keeping each test file
+     self-sufficient.
+  3. **Percent-decoding the write query.** The merged-write assertion needs
+     the param values exactly, but the camera client sends them
+     URL-encoded (`%2C` for the polygon commas). I used the same decode
+     rules as `camera.rs`'s private `parse_query` to turn the wire query
+     back into a comparable field map, so the golden-set assertion compares
+     real values, not encoded artifacts.
+  4. **Time taken:** 2026-10-31 ~04:30 → ~05:37 HKT (≈ 1 h active across
+     gate runs): the coverage audit, 2 E2E tests, 1 wire helper, plan +
+     report updates, gate runs.
+- **Difficulty read:** conceptually the lightest step in Phase 8 — it's
+  "prove Step 4's invariants end-to-end," and most of the proof already
+  existed. The real judgment call was *where* to draw the line: rather
+  than re-asserting what the engine tests already pin, I added only the
+  two flows that needed a whole-run, cross-boundary measurement (the
+  group approve read-count/merged-write, the reject zero-write + consume).
+  That's the honest reading of the exit criterion — "zero-writes-before /
+  single-write-after" measured across the flow, not at one function's
+  boundary.

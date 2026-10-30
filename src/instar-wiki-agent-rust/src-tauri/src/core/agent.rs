@@ -1863,4 +1863,355 @@ mod tests {
         let requests = server.received_requests().await.expect("requests recorded");
         assert_eq!(writes(&requests), 1, "still exactly one write after the second decision");
     }
+
+    // The wire query of a request, percent-decoded back to the camera's field
+    // map — the same unescape rules as `camera.rs`'s test helper (the server
+    // accepts both, the encoded one is what we send).
+    fn parse_write_query(req: &Request) -> std::collections::BTreeMap<String, String> {
+        let decode = |v: &str| {
+            let b = v.as_bytes();
+            let mut out = Vec::new();
+            let mut i = 0;
+            while i < b.len() {
+                if b[i] == b'%' && i + 2 < b.len() {
+                    let hi = (b[i + 1] as char).to_digit(16);
+                    let lo = (b[i + 2] as char).to_digit(16);
+                    if let (Some(hi), Some(lo)) = (hi, lo) {
+                        out.push((hi * 16 + lo) as u8);
+                        i += 3;
+                        continue;
+                    }
+                }
+                out.push(b[i]);
+                i += 1;
+            }
+            String::from_utf8_lossy(&out).into_owned()
+        };
+        let qs = req.url.query().unwrap_or_default();
+        qs.split('&')
+            .filter(|kv| !kv.is_empty())
+            .map(|kv| {
+                let (k, v) = kv
+                    .split_once('=')
+                    .map_or((kv.to_string(), String::new()), |(k, v)| (k.to_string(), v.to_string()));
+                (decode(&k), decode(&v))
+            })
+            .collect()
+    }
+
+    /// Mirrors `tests/test_camera.py::test_graph_approve_flow_writes_exactly_once_and_verifies`
+    /// end-to-end: the GROUP command (`mdattr`/`area=1`) through the WHOLE flow —
+    /// investigate → propose → pause → approve → a single merged write carrying
+    /// the full field set (the override + everything carried through from the
+    /// current read) → verified read-back → narration — with the read count
+    /// asserted over the whole flow (investigate + current-state + read-back,
+    /// exactly Python's `len(fake.reads) == 3`).
+    #[tokio::test]
+    async fn approve_flow_group_plan_merges_the_full_field_set_and_verifies() {
+        let _guard = crate::core::approvals::test_lock().await;
+        use wiremock::{Mock, ResponseTemplate};
+
+        let server = MockServer::start().await;
+
+        // Stateful camera, area 1: `enable=0` until the write, `enable=1`
+        // after (the same body shape as `camera.rs`'s `mdattr_body`, inlined
+        // because that helper is test-private there).
+        fn mdattr(enable: &str) -> String {
+            [
+                "cmd=\"getmdattr\";",
+                &format!("enable[1]=\"{enable}\";"),
+                "rect[1]=\"1\";",
+                "s[1]=\"80\";",
+                "x[1]=\"0\";",
+                "y[1]=\"0\";",
+                "w[1]=\"960\";",
+                "h[1]=\"1080\";",
+                "polyX[1]=\"0,960,960,0\";",
+                "polyY[1]=\"0,0,1080,1080\";",
+                "name[1]=\"\";",
+                "response=\"200\";",
+            ]
+            .join("\n")
+                + "\n"
+        }
+        let gate = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let g = gate.clone();
+        Mock::given(method("GET"))
+            .and(path("/param.cgi"))
+            .respond_with(move |req: &Request| {
+                let q = req.url.query().unwrap_or_default();
+                if q.contains("cmd=set") {
+                    g.store(true, std::sync::atomic::Ordering::SeqCst);
+                    ResponseTemplate::new(200).set_body_string(r#"response="ok";"#)
+                } else {
+                    let body = if g.load(std::sync::atomic::Ordering::SeqCst) {
+                        mdattr("1")
+                    } else {
+                        mdattr("0")
+                    };
+                    ResponseTemplate::new(200).set_body_string(body)
+                }
+            })
+            .mount(&server)
+            .await;
+
+        // 5-mock LLM script in wiremock registration order (oldest available
+        // first): evaluator → investigate → propose → pre-pause narration →
+        // result narration after the approval.
+        mock_evaluator("en", &server, 1).await;
+        mock_tool_decision(&server, "investigate_device", "call_inv", &[r#"{"command_id": "mdattr"}"#])
+            .await;
+        mock_tool_decision(
+            &server,
+            "propose_device_changes",
+            "call_p",
+            &[r#"{"changes_json": "[{\"command_id\": \"mdattr\", \"key\": \"1\", \"params\": {\"enable\": \"1\"}}]"}"#],
+        )
+        .await;
+        mock_text_answer(&server, &["Here is the plan for your approval."]).await;
+        mock_text_answer(&server, &["Applied: the motion alarm in area 1 is now active."]).await;
+
+        let agent = Agent::with_settings(client_for(&server), camera_settings(&server.uri()));
+        let mut sink = VecSink::default();
+        agent
+            .run_stream(AgentState::new("Enable motion alarm in area 1."), &mut sink)
+            .await
+            .expect("the run returns Ok even though it parked");
+
+        let Ev::Approval { plan_id, changes, .. } = sink.events.last().cloned().expect("terminal event") else {
+            panic!("turn 1 must end parked at approval, got: {:?}", sink.events);
+        };
+        assert_eq!(
+            changes,
+            json!([{"command_id": "mdattr", "key": "1", "params": {"enable": "1"}}])
+        );
+
+        // The Step 6 invariant, measured on the wire: NOTHING may be written
+        // before the decision, and the only camera traffic so far is the
+        // investigation read.
+        let requests = server.received_requests().await.expect("requests recorded");
+        assert!(
+            requests
+                .iter()
+                .all(|r| r.url.query().is_none_or(|q| !q.contains("cmd=set"))),
+            "zero set* requests before a decision: {requests:?}"
+        );
+        let reads = |rs: &Vec<Request>| {
+            rs.iter()
+                .filter(|r| r.url.query().is_some_and(|q| q.contains("cmd=getmdattr")))
+                .count()
+        };
+        assert_eq!(reads(&requests), 1, "only the investigation read so far: {requests:?}");
+
+        // ── The decision (the only write path) ─────────────────────────────
+        let settings = camera_settings(&server.uri());
+        let crate::core::approvals::Resolution::Final { status, report, state } =
+            crate::core::approvals::resolve("approve", &plan_id, &settings).await
+        else {
+            panic!("approve must resolve to a Final outcome");
+        };
+        assert_eq!(status, "approved");
+        let report = report.expect("the actor's report is the ground truth");
+        assert_eq!(report.get("ok"), Some(&json!(true)), "full report: {report}");
+        assert_eq!(
+            report.get("results"),
+            Some(&json!([{"command": "mdattr/1", "applied": true}])),
+        );
+        let entry = report
+            .get("verification")
+            .and_then(Value::as_object)
+            .and_then(|v| v.get("mdattr/1"))
+            .expect("the verification entry for mdattr/1");
+        assert_eq!(entry.get("verified"), Some(&json!(true)));
+        assert_eq!(entry.get("expected"), Some(&json!({"enable": "1"})));
+        assert_eq!(entry.get("got"), Some(&json!({"enable": "1"})));
+        let mut state = state.expect("the paused state continues the turn");
+
+        // The shell (`resolve_approval_run`) pushes the actor's report as
+        // ground truth before `finish_turn` — mirrored exactly here.
+        let ground_truth = format!(
+            "Device execution result (ground truth - report the actual outcome accurately to the user): {report}"
+        );
+        state.messages.push(crate::core::messages::Message::user(ground_truth));
+
+        let mut sink2 = VecSink::default();
+        agent.finish_turn(state, &mut sink2).await.expect("the resumed turn returns");
+        assert_eq!(
+            sink2.events,
+            vec![
+                Ev::Token { text: "Applied: the motion alarm in area 1 is now active.".into() },
+                Ev::Done { text: "Applied: the motion alarm in area 1 is now active.".into() },
+            ]
+        );
+
+        // The invariants, measured against the wire: exactly ONE write, and
+        // it carries EXACTLY the full merged field set (the approved override
+        // plus everything carried through from the current read) — the golden
+        // param set is asserted byte-for-byte, parity
+        // `test_graph_approve_flow_writes_exactly_once_and_verifies`.
+        let requests = server.received_requests().await.expect("requests recorded");
+        let writes: Vec<&Request> = requests
+            .iter()
+            .filter(|r| r.url.query().is_some_and(|q| q.contains("cmd=setmdattr")))
+            .collect();
+        assert_eq!(writes.len(), 1, "exactly one camera write in the whole flow: {requests:?}");
+        assert_eq!(
+            parse_write_query(writes[0]),
+            std::collections::BTreeMap::from([
+                ("area".into(), "1".into()),
+                ("cmd".into(), "setmdattr".into()),
+                ("enable".into(), "1".into()), // the approved override
+                ("h".into(), "1080".into()),   // carried through from the read
+                ("name".into(), String::new()),
+                ("polyX".into(), "0,960,960,0".into()),
+                ("polyY".into(), "0,0,1080,1080".into()),
+                ("rect".into(), "1".into()),
+                ("s".into(), "80".into()),
+                ("w".into(), "960".into()),
+                ("x".into(), "0".into()),
+                ("y".into(), "0".into()),
+            ]),
+            "the write is the full merged field set"
+        );
+        // And the flow's total reads are exactly three: the investigation,
+        // the actor's current-state read, the verification read-back.
+        assert_eq!(reads(&requests), 3, "investigate + current-state + read-back: {requests:?}");
+
+        // A second decision — any — finds nothing parked and never writes.
+        let second = crate::core::approvals::resolve("approve", &plan_id, &settings).await;
+        let (second_status, second_state) = match second {
+            crate::core::approvals::Resolution::Final { status, state, .. } => (status, state),
+            crate::core::approvals::Resolution::InvalidDecision => panic!("approve is a valid decision"),
+        };
+        assert_eq!(second_status, "rejected", "a plan resolves exactly once");
+        assert!(second_state.is_none(), "nothing to continue");
+        let requests = server.received_requests().await.expect("requests recorded");
+        let still_one = requests
+            .iter()
+            .filter(|r| r.url.query().is_some_and(|q| q.contains("cmd=setmdattr")))
+            .count();
+        assert_eq!(still_one, 1, "still exactly one write after the second decision");
+    }
+
+    /// Mirrors `tests/test_camera.py::test_graph_reject_flow_writes_nothing`
+    /// end-to-end: the SAME group plan, decided `reject` — the actor never
+    /// runs, so NOTHING is written, the only camera traffic in the whole flow
+    /// is the investigation read, the plan is consumed, and the resume still
+    /// ends in a proper `done` narration.
+    #[tokio::test]
+    async fn reject_flow_never_writes_and_narrates_the_decline() {
+        let _guard = crate::core::approvals::test_lock().await;
+        use wiremock::{Mock, ResponseTemplate};
+
+        let server = MockServer::start().await;
+
+        // Static camera (area 1, disabled, unchanged for the whole test).
+        let body = [
+            "cmd=\"getmdattr\";",
+            "enable[1]=\"0\";",
+            "rect[1]=\"1\";",
+            "s[1]=\"80\";",
+            "x[1]=\"0\";",
+            "y[1]=\"0\";",
+            "w[1]=\"960\";",
+            "h[1]=\"1080\";",
+            "polyX[1]=\"0,960,960,0\";",
+            "polyY[1]=\"0,0,1080,1080\";",
+            "name[1]=\"\";",
+            "response=\"200\";",
+        ]
+        .join("\n")
+            + "\n";
+        Mock::given(method("GET"))
+            .and(path("/param.cgi"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(body))
+            .mount(&server)
+            .await;
+
+        // 5-mock script, registration order: evaluator → investigate →
+        // propose → pre-pause narration → the refusal narration.
+        mock_evaluator("en", &server, 1).await;
+        mock_tool_decision(&server, "investigate_device", "call_inv", &[r#"{"command_id": "mdattr"}"#])
+            .await;
+        mock_tool_decision(
+            &server,
+            "propose_device_changes",
+            "call_p",
+            &[r#"{"changes_json": "[{\"command_id\": \"mdattr\", \"key\": \"1\", \"params\": {\"enable\": \"1\"}}]"}"#],
+        )
+        .await;
+        mock_text_answer(&server, &["Here is the plan for your approval."]).await;
+        mock_text_answer(&server, &["Rejected — no changes were written to the camera."]).await;
+
+        let agent = Agent::with_settings(client_for(&server), camera_settings(&server.uri()));
+        let mut sink = VecSink::default();
+        agent
+            .run_stream(AgentState::new("Enable motion alarm in area 1."), &mut sink)
+            .await
+            .expect("the run returns Ok even though it parked");
+
+        let Ev::Approval { plan_id, changes, .. } = sink.events.last().cloned().expect("terminal event") else {
+            panic!("turn 1 must end parked at approval, got: {:?}", sink.events);
+        };
+        assert_eq!(
+            changes,
+            json!([{"command_id": "mdattr", "key": "1", "params": {"enable": "1"}}])
+        );
+
+        // ── The decision: REJECT ───────────────────────────────────────────
+        let settings = camera_settings(&server.uri());
+        let crate::core::approvals::Resolution::Final { status, report, state } =
+            crate::core::approvals::resolve("reject", &plan_id, &settings).await
+        else {
+            panic!("reject must resolve to a Final outcome");
+        };
+        assert_eq!(status, "rejected");
+        assert!(report.is_none(), "no report — nothing was executed");
+        let mut state = state.expect("the paused state continues the turn");
+
+        // The shell pushes the ground-truth report on the APPROVED path only;
+        // on a reject the model just narrates the decline — no extra message
+        // is handed to it (mirrors `resolve_approval_run`).
+        let mut sink2 = VecSink::default();
+        agent.finish_turn(state, &mut sink2).await.expect("the resumed turn returns");
+        assert_eq!(
+            sink2.events,
+            vec![
+                Ev::Token { text: "Rejected — no changes were written to the camera.".into() },
+                Ev::Done { text: "Rejected — no changes were written to the camera.".into() },
+            ]
+        );
+
+        // The invariants: ZERO writes in the entire flow, and the only camera
+        // traffic is the one investigation read (the actor never ran).
+        let requests = server.received_requests().await.expect("requests recorded");
+        assert!(
+            requests
+                .iter()
+                .all(|r| r.url.query().is_none_or(|q| !q.contains("cmd=set"))),
+            "a rejection writes nothing: {requests:?}"
+        );
+        let reads = requests
+            .iter()
+            .filter(|r| r.url.query().is_some_and(|q| q.contains("cmd=getmdattr")))
+            .count();
+        assert_eq!(reads, 1, "only the investigation read: {requests:?}");
+
+        // And the plan is CONSUMED by the rejection — a second decision finds
+        // nothing, no matter what it says.
+        let second = crate::core::approvals::resolve("approve", &plan_id, &settings).await;
+        let (second_status, second_state) = match second {
+            crate::core::approvals::Resolution::Final { status, state, .. } => (status, state),
+            crate::core::approvals::Resolution::InvalidDecision => panic!("approve is a valid decision"),
+        };
+        assert_eq!(second_status, "rejected", "a plan resolves exactly once");
+        assert!(second_state.is_none(), "nothing to continue");
+        let requests = server.received_requests().await.expect("requests recorded");
+        assert!(
+            requests
+                .iter()
+                .all(|r| r.url.query().is_none_or(|q| !q.contains("cmd=set"))),
+            "still zero writes after the second decision: {requests:?}"
+        );
+    }
 }

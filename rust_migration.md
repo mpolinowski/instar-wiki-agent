@@ -710,7 +710,7 @@ cargo test 104/104 (unchanged — frontend-only step); Python parity trio
 (`test_camera.py`/`test_codebase.py`/`test_evaluator.py`) 93 passed /
 1 skipped.
 
-#### Step 6 — Invariant suite (wiremock camera + scripted LLM) + optional camera ⬜
+#### Step 6 — Invariant suite (wiremock camera + scripted LLM) + optional camera ✅
 
 Mirrors `tests/test_camera.py::test_graph_*` end-to-end:
 
@@ -736,6 +736,59 @@ wiremock.
 
 *Exit criteria:* wiremock suite green with the zero-writes-before /
 single-write-after invariants → plan + report updated → commit.
+
+Done 2026-10-31. Coverage audit against every bullet, then the two gaps
+closed:
+- **zero `set*` before a decision** — `run_stream_pauses_for_approval_…`
+  (zero camera traffic at the pause) and now measured explicitly in the new
+  `approve_flow_…` test right after turn 1.
+- **exactly one merged full-field write after approve, exact param set** —
+  `execute_plan_happy_path_writes_once_and_verifies` pins the exact 13-field
+  `setmdattr` merge at engine level; the new **`approve_flow_group_plan_
+  merges_the_full_field_set_and_verifies`** E2E mirrors
+  `test_graph_approve_flow_writes_exactly_once_and_verifies` over the WHOLE
+  flow: investigate → propose → pause → core `resolve("approve")` → report
+  (`ok`/`mdattr/1`/`verified: true`, `got==expected`) → the shell's
+  ground-truth push mirrored in the test → `finish_turn` →
+  `[Token, Done]` → on the wire: exactly ONE write carrying the exact
+  golden param set (percent-decoded), exactly **3 reads** (investigate +
+  current-state + read-back — Python's read count), a second decision
+  → `rejected`/no state, still one write.
+- **read-back + `verified: true`** — both E2E flows assert the verification
+  entry (`expected`/`got` byte-exact).
+- **reject → zero writes + structured final message** — the new
+  **`reject_flow_never_writes_and_narrates_the_decline`** E2E mirrors
+  `test_graph_reject_flow_writes_nothing`: same group plan decided
+  `reject` → `Final { status: "rejected", report: None, state: Some }` →
+  the shell pushes ground truth on the approved path ONLY, so the model
+  narrates the refusal straight from the conversation → `[Token, Done]` →
+  on the wire: **zero `set*` requests in the entire flow**, exactly ONE
+  read (the investigation — the actor never ran, Python parity), the plan
+  CONSUMED (a second decision, any, finds nothing).
+- **wrong `plan_id` / expired → zero writes + structured failure** — the
+  engine pins from Step 4 (`resolve_refuses_a_decision_for_a_different_plan`
+  = slot consumed; `resolve_marks_a_stale_plan_expired_even_when_approved`
+  = expiry beats approve; `resolve_with_no_parked_plan_…`; the shell's
+  structured `error` events for the two shell-visible cases).
+- **flat `odattr` through the same gate, key omitted in write** — the
+  Step 4 E2E (`resume_flow_approves_executes_once_…`, exact
+  `{"cmd":"setodattr","enable":"1"}` + one write) plus
+  `execute_plan_flat_writes_the_minimal_param_set`.
+- **empty-200-body hard error / bad CGI path** — `device_request_
+  tolerates_non_200_and_empty_body` (exact error strings) and
+  `device_request_refuses_bad_cgi_paths`.
+- **optional camera** — `read_command_unconfigured_…`, `investigate_
+  unconfigured_…`, `propose_without_camera_…` (with "no camera traffic"
+  asserted), `execute_plan_unconfigured_…` (clean failure, nothing written),
+  all on the verbatim `NO_CAMERA_MESSAGE`; the approval flow is unreachable
+  (a proposal can't be built) and `execute_plan` keeps its last-line guard.
+
+2 new E2E tests; `parse_write_query` helper (percent-decoding the wire
+query, the same unescape rules as `camera.rs`'s test helper).
+
+Exit evidence (2026-10-31, HKT): cargo test 106/106 (104 baseline + 2 new
+E2E), `cargo build` clean; npm test 12/12 + `npm run build` clean
+(unchanged); Python parity trio 93 passed / 1 skipped (untouched spec).
 
 #### Step 7 — Close: live check (camera permitting) + report + gate ⬜
 
