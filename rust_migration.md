@@ -556,7 +556,7 @@ Done 2026-10-30. Delivered:
 Exit evidence (2026-10-30, HKT): cargo test 96/96; npm test 5/5 +
 `npm run build` clean; Python parity trio 93 passed / 1 skipped.
 
-#### Step 4 — `resolve_approval` IPC + server-side gates ⬜
+#### Step 4 — `resolve_approval` IPC + server-side gates ✅
 
 `commands.rs` (Tauri IPC): `resolve_approval(thread_id, decision, plan_id)`
 — **the only entry point that reaches `execute_plan`** (the write path is
@@ -574,6 +574,65 @@ write) → verification report into the final answer.
 rejected / expired / executes-and-consumes / failed-report), with the
 zero-writes invariants holding at engine level → plan + report updated →
 commit.
+
+Done 2026-10-31. Delivered:
+- `core/approvals.rs`: `ParkedPlan { plan, state }` (the parked run = plan
+  + its `AgentState`, so a resume continues EXACTLY the paused turn —
+  parity: `resume_query` continuing the LangGraph checkpoint);
+  `resolve(decision, plan_id, settings)` gate cluster in the Python order
+  (identity → expiry → decision; **expiry wins over `reject`**; a decision
+  for a foreign id still CONSUMES the parked slot — parity:
+  `test_approval_node_rejects_a_decision_for_a_different_plan` asserts
+  `pending_plan is None`; invalid decision → `InvalidDecision`, plan left
+  parked); `Resolution::Final { status, report, state }` with the report
+  present ONLY on the approved path — an execution failure is a report
+  (`ok:false`), never a `Err`. `clear()` (renamed from `clear_for_tests`,
+  now a production fn used by `resolve()`'s foreign-id branch) + a
+  `#[cfg(test)]` `test_lock()` (`tokio::sync::Mutex`): the foreign branch
+  wipes the process-global store, so every test that parks/takes/
+  resolves holds the guard for its whole body (a std `MutexGuard` is
+  `!Send` and would break `#[tokio::test]`). 7 new `resolve_*` tests.
+- `core/events.rs`: `StatusKind::Executing` / `StatusKind::Rejecting` +
+  wire doc (`"executing"` / `"rejecting"` — `resume_query`'s cues).
+- `core/agent.rs`: `run_stream` split into the LLM loop +
+  `finish_turn(state, sink)` (loop + approval-pause), shared by a fresh
+  turn and a resumed one — `finish_turn` is what the shell calls after a
+  decision, no re-evaluation. 1 new E2E:
+  `resume_flow_approves_executes_once_and_narrates_the_result` —
+  stateful camera (AtomicBool write gate), 4-mock LLM script served in
+  wiremock registration order (`up_to_n_times(1)` per turn), the full
+  flow: `run_stream` → terminal `Approval` (changes carry `key: null`
+  for flat commands) → core `resolve("approve")` → report
+  `ok:true` / `results` / `verification got==expected` → the test
+  mirrors the shell's ground-truth user push (the exact Python
+  `_finish_actor` prefix) → `finish_turn` →
+  `[Token, Done("Applied: motion detection is now enabled.")]` →
+  **exactly one `setodattr` write** → a second decision is `rejected`
+  with no state, still one write.
+- `commands.rs`: `resolve_approval(plan_id, decision, channel)` Tauri
+  command (shares the `RunGuard` slot with `stream_ask` — one run at a
+  time: a parked run AND its resume) + `resolve_approval_run`:
+  `InvalidDecision` → the exact `resume_query` text; `state: None` → a
+  structured "no plan" error event; else `Status(Executing|Rejecting)`
+  → the ground-truth user push (approved path only) → `finish_turn` on
+  `LlmClient::default()`, the same event protocol as a turn
+  (`token*` → `done`; or `approval` again if the model re-proposes).
+- `lib.rs`: handler registered.
+- TS surface: `agent.ts` `AGENT_STATUS` = 4 codes + `resolveApproval`
+  (invoke with a channel, same shape as `streamAsk`);
+  `StatusCue.tsx` `CueTone` + `TONE_ICON` (+ active class) extended with
+  `executing` (`"sync"` icon) / `rejecting` (`"block"`) — provisional
+  wording; the panel owns the wording in Step 5; `i18n.ts` EN/DE
+  `executing` / `rejecting`; `App.tsx` status branch maps all four codes.
+
+Exit evidence (2026-10-31, HKT): cargo test 104/104; npm test 5/5 +
+`npm run build` clean; Python parity trio (`test_camera.py` /
+`test_codebase.py` / `test_evaluator.py`) 93 passed / 1 skipped. Note:
+the two shell-level error texts (`decision must be 'approve' or
+'reject'`, `No plan with id '…' …`) are self-worded — the exit criteria
+pin the ENGINE-level invariants (gate order, single execution, zero
+writes on every non-approved path), which the 7 `resolve_*` tests + the
+E2E hold.
 
 #### Step 5 — `ApprovalPanel` UI (EN/DE) + composer lock ⬜
 

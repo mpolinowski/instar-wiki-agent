@@ -9,11 +9,22 @@
  * `:shimmer[label]` analog); the terminal states rest still.
  */
 
-export type CueTone = "thinking" | "search" | "thought" | "error" | "no-response";
+export type CueTone =
+  | "thinking"
+  | "search"
+  | "executing"
+  | "rejecting"
+  | "thought"
+  | "error"
+  | "no-response";
 
 const TONE_ICON: Record<CueTone, string> = {
   thinking: "psychology",
   search: "search",
+  // Resume-path cues (approval decision in flight / declined) — proper
+  // wording lands with the approval panel (Phase 8, Step 5).
+  executing: "sync",
+  rejecting: "block",
   thought: "check",
   error: "error",
   "no-response": "chat_bubble",
@@ -26,7 +37,7 @@ export interface StatusCueProps {
 
 export function StatusCue({ tone, text }: StatusCueProps) {
   const cls =
-    tone === "thinking" || tone === "search"
+    tone === "thinking" || tone === "search" || tone === "executing" || tone === "rejecting"
       ? "cue cue--active"
       : tone === "error"
         ? "cue cue--error"

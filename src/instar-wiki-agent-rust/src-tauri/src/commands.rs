@@ -164,3 +164,118 @@ impl EventSink for ChannelSink {
             .map_err(|e| format!("channel send failed: {e}"))
     }
 }
+
+/// One approval decision (Phase 8, Step 4) — `invoke("resolve_approval",
+/// { planId, decision, channel })`.
+///
+/// This is the ONLY IPC path that can reach `camera::execute_plan`; the LLM
+/// has no tool that writes (parity: `actor_node` is a graph node, not a
+/// bound tool — the model literally cannot trigger a device write).
+///
+/// The command runs the core gate cluster (`approvals::resolve`), and then:
+/// * `InvalidDecision` → terminal `error` event with the exact Python
+///   `resume_query` text; the paused run stays parked (the decision never
+///   touched the store).
+/// * no paused run under that id → terminal `error` event (structured,
+///   actionable) — nothing to continue, nothing to write.
+/// * decided (approved / rejected / expired) → the same event protocol as a
+///   turn: `status` (`executing` | `rejecting`) → `token*` → terminal
+///   `done` — or `approval` again, if the model proposes a NEW plan while
+///   narrating (parity: `resume_query` can end in `("approval", payload)`).
+/// The approved path feeds the actor's report to the model FIRST, as the
+/// ground-truth user message (`_finish_actor`), so the narration reports
+/// the actual outcome instead of guessing it.
+#[tauri::command]
+pub async fn resolve_approval(
+    plan_id: String,
+    decision: String,
+    channel: Channel<AgentEvent>,
+    guard: State<'_, RunGuard>,
+) -> Result<String, AgentError> {
+    // Same per-call settings load as `stream_ask` (broken `.env` → the
+    // verbatim Python startup error, not a camera-less mystery).
+    let settings = match crate::core::config::Settings::load() {
+        Ok(settings) => settings,
+        Err(error) => return Err(AgentError::Config(error.message)),
+    };
+
+    let slot = guard.0.clone();
+    let mine = Arc::new(());
+    slot.claim(&mine)?; // one run at a time — a parked run AND its resume share the slot
+    let task_slot = slot.clone();
+    let task_mine = mine.clone();
+    let spawn_settings = settings.clone();
+    let join = tauri::async_runtime::spawn(async move {
+        let outcome = resolve_approval_run(&plan_id, &decision, &spawn_settings, &mut ChannelSink(channel)).await;
+        task_slot.release(&task_mine);
+        outcome
+    });
+
+    let outcome = match join.await {
+        Ok(outcome) => outcome,
+        Err(err) => Err(format!("resolve failed: {err}")),
+    };
+    slot.release(&mine);
+
+    match outcome {
+        Ok(()) => Ok(String::new()),
+        Err(e) => Err(AgentError::Transport(e)),
+    }
+}
+
+/// The core of `resolve_approval` — kept free of the slot bookkeeping so the
+/// decision flow reads top to bottom (gates → ground truth → narration).
+async fn resolve_approval_run(
+    plan_id: &str,
+    decision: &str,
+    settings: &crate::core::config::Settings,
+    sink: &mut ChannelSink,
+) -> Result<(), String> {
+    match crate::core::approvals::resolve(decision, plan_id, settings).await {
+        // `resume_query`'s first gate — exact Python text; nothing consumed.
+        crate::core::approvals::Resolution::InvalidDecision => {
+            let _ = sink.send(AgentEvent::Error { text: "decision must be 'approve' or 'reject'".into() });
+            Ok(())
+        }
+        // No paused run under this id (already decided, or never proposed):
+        // a structured failure to the UI — there is no state to continue a
+        // narration from, and the slot was not consumed by a plan we owned.
+        crate::core::approvals::Resolution::Final { status: _, state: None, .. } => {
+            let _ = sink.send(AgentEvent::Error {
+                text: format!("No plan with id '{plan_id}' is awaiting approval (it may already have been decided or expired)."),
+            });
+            Ok(())
+        }
+        crate::core::approvals::Resolution::Final { status, report, state: Some(mut state) } => {
+            // `resume_query`'s status cue, BEFORE the narration — the exact
+            // mapping: approve → "executing", reject/expire → "rejecting".
+            let cue = if status == "approved" {
+                crate::core::events::StatusKind::Executing
+            } else {
+                crate::core::events::StatusKind::Rejecting
+            };
+            if !sink.send(AgentEvent::Status { code: cue }).is_ok() {
+                return Ok(()); // sink is gone — abort
+            }
+
+            // `_finish_actor`: on the approved path the execution report is
+            // handed to the model as a ground-truth user message so the
+            // narration reports the ACTUAL outcome (never a guess).
+            if let Some(report) = report {
+                state.messages.push(crate::core::messages::Message::user(format!(
+                    "Device execution result (ground truth - report the actual outcome accurately to the user): {}",
+                    serde_json::to_string(&report).expect("JSON values serialize")
+                )));
+            }
+
+            // Continue the paused turn from its own state — no re-evaluation,
+            // exactly `resume_query` continuing the checkpoint. If the model
+            // proposes another plan while narrating, `finish_turn` ends the
+            // turn with a fresh `approval` event (parity: resume can end in
+            // `("approval", payload)`).
+            Agent::with_settings(LlmClient::default(), settings.clone())
+                .finish_turn(state, sink)
+                .await
+        }
+    }
+}

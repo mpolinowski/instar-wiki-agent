@@ -127,8 +127,8 @@ impl Agent {
     }
 
     /// Entry point for one `stream_query(query)` turn: yields the full event
-    /// protocol — `status*` → `token*` → `done` | `error` — exactly like the
-    /// Python API (plan §3.1.7).
+    /// protocol — `status*` → `token*` → `done` | `approval` | `error` —
+    /// exactly like the Python API (plan §3.1.7).
     ///
     /// `Ok(())` is returned even on a failed turn: the failure is delivered
     /// as the terminal `error` *event*, mirroring Python's generator, which
@@ -141,7 +141,7 @@ impl Agent {
         // Runs exactly once, before the loop; invisible to the event stream
         // (parity: only agent-node events are surfaced).
         let evaluation = match self.run_evaluator(&state.query).await {
-            Ok(ev) => ev,
+            Ok(eval) => eval,
             Err(e) => {
                 let _ = emit(sink, AgentEvent::Error { text: e.to_string() });
                 return Ok(());
@@ -151,16 +151,28 @@ impl Agent {
         state.german = evaluation.german;
         state.search = SearchTool::new(evaluation.wiki_api, evaluation.wiki_base);
 
+        self.finish_turn(state, sink).await
+    }
+
+    /// The shared turn tail — the ReAct loop + the approval pause. Used by
+    /// `run_stream` (a fresh turn, after the evaluator) and by the
+    /// `resolve_approval` resume path (Step 4 — no evaluator: `resume_query`
+    /// continues the paused graph, and the language is already baked into
+    /// the parked state).
+    ///
+    /// A captured `propose_device_changes` plan ends the turn with the
+    /// terminal `approval` event (parity: `route_after_agent` →
+    /// `approval_node` → `interrupt()`): parked — plan AND live state — for
+    /// `resolve_approval` instead of `done`. Nothing has been written; the
+    /// store is the last stop between proposal and execution.
+    pub async fn finish_turn<S: EventSink>(&self, mut state: AgentState, sink: &mut S) -> Result<(), String> {
         match self.run_loop(&mut state, sink).await {
             Ok(full) => {
-                // Loop ended WITH a validated camera plan (parity:
-                // `route_after_agent` → `approval_node` → `interrupt()`):
-                // park it for `resolve_approval` (Step 4) and terminate with
-                // the `approval` event instead of `done`. Nothing has been
-                // written — the store is the last stop between proposal and
-                // execution.
+                // Loop ended WITH a validated camera plan: park it for
+                // `resolve_approval` and terminate with `approval` instead of
+                // `done`. Nothing has been written.
                 if let Some(plan) = state.pending_plan.take() {
-                    crate::core::approvals::park(plan.clone());
+                    crate::core::approvals::park(crate::core::approvals::ParkedPlan { state, plan: plan.clone() });
                     let _ = emit(
                         sink,
                         AgentEvent::Approval {
@@ -1651,6 +1663,7 @@ mod tests {
     /// `resolve_approval`, and sends zero camera traffic.
     #[tokio::test]
     async fn run_stream_pauses_for_approval_instead_of_completing() {
+        let _guard = crate::core::approvals::test_lock().await;
         let server = MockServer::start().await;
         mock_evaluator("en", &server, 1).await;
         mock_tool_decision(
@@ -1686,8 +1699,11 @@ mod tests {
 
         // Parked exactly this plan, keyed by plan_id (Step 4's `take` target).
         let parked = crate::core::approvals::take(&plan_id).expect("parked under plan_id");
-        assert_eq!(parked.changes, changes);
-        assert_eq!(crate::core::approvals::take(&plan_id), None, "a plan resolves exactly once");
+        assert_eq!(parked.plan.changes, changes);
+        assert!(
+            crate::core::approvals::take(&plan_id).is_none(),
+            "a plan resolves exactly once"
+        );
 
         // No `done`, no `error` — the turn is PARKED, not finished, not failed.
         assert!(events.iter().all(|e| !matches!(e, Ev::Done { .. } | Ev::Error { .. })), "{events:?}");
@@ -1698,5 +1714,153 @@ mod tests {
             requests.iter().all(|r| r.method == wiremock::http::Method::POST),
             "zero camera traffic before an approval: {requests:?}"
         );
+    }
+
+    /// The full approve flow (parity:
+    /// `tests/test_camera.py::test_graph_approve_flow_writes_exactly_once_and_verifies`):
+    /// the loop parks the plan → `resolve("approve")` executes it EXACTLY once
+    /// (read, write, read-back verify) → the actor's report lands in the paused
+    /// state as the ground-truth message → `finish_turn` narrates the actual
+    /// outcome → terminal `done`. A second decision finds nothing parked and
+    /// cannot write again.
+    #[tokio::test]
+    async fn resume_flow_approves_executes_once_and_narrates_the_result() {
+        let _guard = crate::core::approvals::test_lock().await;
+        use wiremock::{Mock, ResponseTemplate};
+
+        let server = MockServer::start().await;
+
+        // Stateful camera: `enable=0` until the write, `enable=1` after (the
+        // same AtomicBool toggle as `camera.rs`'s `stateful_camera`).
+        let before = "cmd=\"getodattr\";\nenable=\"0\";\nresponse=\"200\";\n".to_owned();
+        let after = "cmd=\"getodattr\";\nenable=\"1\";\nresponse=\"200\";\n".to_owned();
+        let gate = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let g = gate.clone();
+        Mock::given(method("GET"))
+            .and(path("/param.cgi"))
+            .respond_with(move |req: &Request| {
+                let q = req.url.query().unwrap_or_default();
+                if q.contains("cmd=set") {
+                    g.store(true, std::sync::atomic::Ordering::SeqCst);
+                    ResponseTemplate::new(200).set_body_string(r#"response="ok";"#)
+                } else {
+                    let body = if g.load(std::sync::atomic::Ordering::SeqCst) {
+                        after.clone()
+                    } else {
+                        before.clone()
+                    };
+                    ResponseTemplate::new(200).set_body_string(body)
+                }
+            })
+            .mount(&server)
+            .await;
+
+        // LLM script — served in registration order (oldest available first):
+        // 1. evaluator (non-stream), 2. propose tool call, 3. narration
+        // before the pause, 4. narration of the actual outcome after the
+        // resolve.
+        mock_evaluator("en", &server, 1).await;
+        mock_tool_decision(
+            &server,
+            "propose_device_changes",
+            "call_p",
+            &[r#"{"changes_json": "[{\"command_id\": \"odattr\", \"params\": {\"enable\": \"1\"}}]"}"#],
+        )
+        .await;
+        mock_text_answer(&server, &["Here is a plan for your approval."]).await;
+        mock_text_answer(&server, &["Applied: motion detection is now enabled."]).await;
+
+        let agent = Agent::with_settings(client_for(&server), camera_settings(&server.uri()));
+        let mut sink = VecSink::default();
+        agent
+            .run_stream(AgentState::new("Please enable motion detection."), &mut sink)
+            .await
+            .expect("the run returns Ok even though it parked");
+
+        let Ev::Approval { plan_id, changes, .. } = sink.events.last().cloned().expect("terminal event") else {
+            panic!("turn 1 must end parked at approval, got: {:?}", sink.events);
+        };
+        // Flat commands normalize to `key: null` (parity: Python's
+        // `validate_changes` dict shape) — the plan the UI will render.
+        assert_eq!(
+            changes,
+            json!([{"command_id": "odattr", "key": null, "params": {"enable": "1"}}])
+        );
+
+        // ── The decision (the only write path) ─────────────────────────────
+        let settings = camera_settings(&server.uri());
+        let crate::core::approvals::Resolution::Final { status, report, state } =
+            crate::core::approvals::resolve("approve", &plan_id, &settings).await
+        else {
+            panic!("approve must resolve to a Final outcome");
+        };
+        assert_eq!(status, "approved");
+        let report = report.expect("the actor's report is the ground truth");
+        assert_eq!(report.get("ok"), Some(&json!(true)), "full report: {report}");
+        assert_eq!(
+            report.get("results"),
+            Some(&json!([{"command": "odattr", "applied": true}])),
+            "the exact parked change was applied"
+        );
+        let entry = report
+            .get("verification")
+            .and_then(Value::as_object)
+            .and_then(|v| v.get("odattr"))
+            .expect("verification entry");
+        assert_eq!(entry.get("verified"), Some(&json!(true)));
+        assert_eq!(entry.get("expected"), Some(&json!({"enable": "1"})));
+        assert_eq!(
+            entry.get("got"),
+            Some(&json!({"enable": "1"})),
+            "the read-back verified the write"
+        );
+        let mut state = state.expect("the paused state continues the turn");
+
+        // The shell (`resolve_approval_run`) hands the actor's report to the
+        // model as the ground-truth user message (parity: `_finish_actor`) —
+        // this test mirrors exactly what the shell does before `finish_turn`.
+        let ground_truth = format!(
+            "Device execution result (ground truth - report the actual outcome accurately to the user): {report}"
+        );
+        let ground_truth_msg = crate::core::messages::Message::user(ground_truth.clone());
+        state.messages.push(ground_truth_msg);
+        assert_eq!(
+            state.messages.last(),
+            Some(&crate::core::messages::Message::user(ground_truth)),
+            "the ground truth is the last thing the model reads before narrating"
+        );
+
+        // …and the model narrates the ACTUAL outcome, terminal `done`.
+        let mut sink2 = VecSink::default();
+        agent.finish_turn(state, &mut sink2).await.expect("the resumed turn returns");
+        assert_eq!(
+            sink2.events,
+            vec![
+                Ev::Token { text: "Applied: motion detection is now enabled.".into() },
+                Ev::Done { text: "Applied: motion detection is now enabled.".into() },
+            ]
+        );
+
+        // The invariant that matters: exactly ONE write across the whole
+        // flow (read → write → read-back), and a second decision — no matter
+        // how loud — finds nothing parked and writes nothing more.
+        let writes = |requests: &Vec<Request>| {
+            requests
+                .iter()
+                .filter(|r| r.url.query().is_some_and(|q| q.contains("cmd=setodattr")))
+                .count()
+        };
+        let requests = server.received_requests().await.expect("requests recorded");
+        assert_eq!(writes(&requests), 1, "exactly one camera write: {requests:?}");
+
+        let second = crate::core::approvals::resolve("approve", &plan_id, &settings).await;
+        let (second_status, second_state) = match second {
+            crate::core::approvals::Resolution::Final { status, state, .. } => (status, state),
+            crate::core::approvals::Resolution::InvalidDecision => panic!("approve is a valid decision"),
+        };
+        assert_eq!(second_status, "rejected", "a plan resolves exactly once");
+        assert!(second_state.is_none(), "nothing to continue");
+        let requests = server.received_requests().await.expect("requests recorded");
+        assert_eq!(writes(&requests), 1, "still exactly one write after the second decision");
     }
 }

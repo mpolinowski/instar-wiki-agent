@@ -2,7 +2,7 @@
 //! rule 3 in §4.1). Wire form (serde JSON over the Tauri Channel):
 //!
 //! ```text
-//! {"type":"status","code":"thinking" | "search"}
+//! {"type":"status","code":"thinking" | "search" | "executing" | "rejecting"}
 //! {"type":"token","text":"…"}
 //! {"type":"done","text":"…"}                  terminal, success
 //! {"type":"approval","plan_id":"…","changes":[…],"expires_in_seconds":600}
@@ -16,12 +16,20 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// A progress code carried by [`AgentEvent::Status`]. Kept as the exact
-/// strings the Python app emits (`"thinking"`, `"search"`); the UI localizes.
+/// strings the Python app emits (`"thinking"`, `"search"`, and the
+/// resume-path `"executing"` / `"rejecting"` from `resume_query`);
+/// the UI localizes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StatusKind {
     Thinking,
     Search,
+    /// `resume_query`'s cue for an `approve` decision — the device write is
+    /// in flight (or about to be reported back).
+    Executing,
+    /// `resume_query`'s cue for a `reject` decision — nothing is being
+    /// written; the model is narrating the rejection.
+    Rejecting,
 }
 
 impl Default for StatusKind {

@@ -14,6 +14,7 @@ pub fn run() {
         .manage(commands::RunGuard::default())
         .invoke_handler(tauri::generate_handler![
             commands::stream_ask,
+            commands::resolve_approval,
             commands::open_url
         ])
         .run(tauri::generate_context!())

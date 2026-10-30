@@ -971,3 +971,139 @@ session ends, so the next session resumes from a file, not from memory.*
   while keeping the wire contract identical. That's three small moving
   parts where Python had one — hence the discipline around the store's
   test isolation and the exact-shape capture check.
+
+### Step 4 — `resolve_approval` IPC + server-side gates ✅ DONE 2026-10-31
+
+- **Delivered**
+  - `core/approvals.rs`: the gate cluster. `ParkedPlan { plan:
+    PendingPlan, state: AgentState }` — the parked run is plan + paused
+    state, so a resume continues EXACTLY the interrupted turn (parity:
+    `resume_query` continuing the LangGraph checkpoint). `take()`/`peek()`
+    now return/`Option<&ParkedPlan>`/take a `ParkedPlan` (deliberately NO
+    `PartialEq` — it carries `SearchTool`/`LlmClient` state; tests
+    compare `.plan` and use `.is_none()`). `resolve(decision, plan_id,
+    settings)` enforces the Python order: **identity → expiry → decision**
+    (expiry wins over `reject`); a decision for a foreign id still
+    CONSUMES the parked slot (parity: `test_approval_node_rejects_a_
+    decision_for_a_different_plan` asserts `pending_plan is None`) — the
+    take-`None` branch now calls `clear()` (renamed from
+    `clear_for_tests`; it's a production fn now, and the only caller is
+    this branch); invalid decision → `Resolution::InvalidDecision` with
+    the plan left parked (the user can still decide). `Resolution::Final
+    { status, report, state }`: the report is present ONLY on the
+    approved path, and an execution FAILURE is a report (`ok:false`,
+    `results` with the refused write, `warning`, no `verification`), never
+    an `Err` — the model must narrate the actual outcome. 7 new
+    `resolve_*` tests (no-plan / invalid-decision / foreign-id / rejected /
+    expired / executes-and-consumes / failed-report), each holding
+    `test_lock()` for its whole body.
+  - `core/approvals.rs` test discipline (see issue 1 below):
+    `#[cfg(test)] pub(crate) async fn test_lock() ->
+    tokio::sync::MutexGuard<'static, ()>` on a `LazyLock<
+    tokio::sync::Mutex<()>>` static; every test that parks, takes, or
+    `resolve()`s acquires it as its FIRST statement — 9 tests in
+    `approvals.rs` + both `agent.rs` approval E2E tests.
+  - `core/events.rs`: `StatusKind::Executing` / `Rejecting`
+    (serialized `"executing"` / `"rejecting"`) + the wire doc line.
+  - `core/agent.rs`: `run_stream` split — the LLM loop + approval-pause
+    became `finish_turn(&mut self, state, sink)`, shared by a fresh turn
+    and every resume; no re-evaluation on the resume path (the evaluator
+    already ran in the parked turn). New E2E
+    `resume_flow_approves_executes_once_and_narrates_the_result`: a
+    stateful camera (`AtomicBool` write gate — reads return
+    `enable="0"` until the `setodattr` write lands, `enable="1"` after;
+    inlined here because `camera.rs`'s `stateful_camera` is
+    `cfg(test)`-private) + a 4-turn LLM script in **wiremock
+    registration order** (served oldest-available-first,
+    `up_to_n_times(1)` each: evaluator → propose → narration →
+    resume-narration). Asserts the whole chain: `run_stream` → terminal
+    `Approval` whose `changes` carry the flat-command normalization
+    (`key: null`; `preserve_order` shape — the parity bug of the day) →
+    core `resolve("approve")` → `ok:true` / `applied:true` /
+    `verification got==expected` report + paused state → the test
+    mirrors the shell's ground-truth push (byte-exact
+    `"Device execution result (ground truth - report the actual outcome
+    accurately to the user): …"` prefix, checked against `agent.py:762`)
+    → `finish_turn` → exactly `[Token, Done]` → **one** `setodattr`
+    write in the whole flow → a second decision (any) →
+    `rejected` / `state: None` / STILL one write.
+  - `commands.rs`: `resolve_approval(plan_id, decision, channel)` — the
+    ONLY IPC that can reach `camera::execute_plan`; shares the
+    `RunGuard` slot with `stream_ask` (one run at a time — a parked run
+    AND its resume), same per-call `Settings::load()` (broken `.env` →
+    verbatim startup error). `resolve_approval_run`:
+    `InvalidDecision` → terminal `error` with the EXACT Python
+    `resume_query` text (`decision must be 'approve' or 'reject'`);
+    `Final { state: None, .. }` → terminal `error`, structured and
+    actionable (`No plan with id '…' is awaiting approval (it may
+    already have been decided or expired).`); decided →
+    `Status(executing | rejecting)` → ground-truth user push (approved
+    path only) → `finish_turn` on `LlmClient::default()`; same event
+    protocol as a turn, including `approval` again if the model
+    re-proposes mid-narration (parity: resume ending in
+    `("approval", payload)`). `lib.rs`: handler registered.
+  - TS surface (Step 5 owns the wording, this owns the wire):
+    `agent.ts` `AGENT_STATUS` = 4 codes + `resolveApproval` (channel
+    invoke, same shape as `streamAsk`); `StatusCue.tsx` `CueTone` /
+    `TONE_ICON` (+ active class) extended with `executing`
+    (`"sync"`) / `rejecting` (`"block"`); `i18n.ts` EN `Executing` /
+    DE `Führe aus`, EN `Rejecting` / DE `Lehne ab`; `App.tsx` status
+    branch maps all four codes.
+- **Green gate**
+  - `cargo test --lib`: 104 passed / 0 failed (96 baseline + 7
+    `resolve_*` + 1 E2E). `cargo build`: 0 warnings.
+  - `npm test`: 5 passed; `npm run build`: clean, no TS errors.
+  - Python parity trio: 93 passed, 1 skipped (live-camera test).
+- **Issues + time**
+  1. **The foreign-id branch is destructive by parity — and that bit the
+     test suite first.** Python asserts `pending_plan: None` for a
+     decision aimed at a different plan, so `resolve()`'s take-`None`
+     branch now `clear()`s the whole process-global store. That's
+     correct behaviour and a landmine for *tests*: two parallel
+     `#[tokio::test]`s could interleave (A parks → B's foreign branch
+     wipes A's slot → A's `take` fails flake-style). Fix:
+     `approvals::test_lock()` (`tokio::sync::Mutex`) held across the
+     whole body of all 11 store-touching tests. Deliberately a tokio
+     mutex, not std: the guard is held across `.await` points, and a
+     std `MutexGuard` is `!Send` — `#[tokio::test]` on the multi-thread
+     runtime rejects it. (Required `"sync"` in tokio features — already
+     there.)
+  2. **`clear_for_tests` → `clear`.** Once the foreign branch needed it,
+     the "for_tests" name was a lie — a test-hygiene fn had become a
+     production fn. Renamed, docs rewritten to say what it really is
+     (a single-slot store: blanking IS the "answer the old prompt"
+     guard).
+  3. **Flat `key: null` parity.** `serde_json` `preserve_order` + Python
+     `validate_changes` dict shape ⇒ serialized changes carry
+     `key: null` for flat commands (e.g. `odattr`). Two Rust
+     expectations (approvals + E2E) had been written `{"command_id",
+     "params"}` and failed against the CORRECT shape — fixed the
+     expected values, not the code. Same lesson as Step 3's
+     `key: "1"`: serialize first, then assert.
+  4. **Scripting multi-turn LLMs in wiremock.** wiremock serves the
+     OLDEST still-available matching stub → mock LLM turns are
+     assembled in registration order (`up_to_n_times(1)` each):
+     `mock_evaluator` → `mock_tool_decision` → `mock_text_answer(s)`.
+     Get the order wrong and you don't see a failure, you see a
+     different (wrong) answer — the assertions catch it, but read the
+     panic diff twice before blaming the code under test.
+  5. **The E2E first draft assumed core pushes the ground truth.** It
+     doesn't — the push is the shell's (`resolve_approval_run`), so the
+     core-level test mirrors the shell by pushing the user message
+     itself before `finish_turn` (byte-exact prefix checked against
+     `agent.py`). Layering worked: the test documents who owns what.
+  6. **Time taken:** 2026-10-30 ~21:30 → 2026-10-31 ~01:40 HKT
+     (date rollover mid-step, ≈ 4 h active across the gate runs):
+     `ParkedPlan`/`resolve` + 7 tests, `test_lock` + rewiring the 11
+     store tests, `finish_turn` split, the E2E, the command + handler,
+     TS 4-code surface, plan + report.
+- **Difficulty read:** the gates were easy to write — `agent.py`'s
+  approval/actor nodes give the exact order and every string. The
+  cost was *state*: Python's pause is a LangGraph checkpoint we hold as
+  an explicit `ParkedPlan`, so every edge (foreign id, expiry, second
+  decision, failure report) had to be a deliberate, tested branch
+  instead of a graph transition — and one of those edges is a store
+  wipe, which forced the test-lock discipline. The E2E (stateful
+  camera + 4-turn script + write-count invariant) is the step's real
+  deliverable: it's the only test where "exactly one camera write" is
+  a measured fact instead of an assertion about code paths.

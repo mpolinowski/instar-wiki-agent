@@ -91,8 +91,15 @@ function App() {
       await streamAsk(q, (ev: AgentEvent) => {
         captureEvent(ev);
         if (ev.type === "status") {
-          // thinking | search → localized cue label (exact wire codes, agent.ts)
-          const label = ev.code === "thinking" ? s.thinking : s.search;
+          // All four wire codes → localized cue label (exact wire codes, agent.ts)
+          const label =
+            ev.code === "thinking"
+              ? s.thinking
+              : ev.code === "search"
+                ? s.search
+                : ev.code === "executing"
+                  ? s.executing
+                  : s.rejecting;
           patchTurn(idx, (t) => ({ ...t, cue: { tone: ev.code, text: label } }));
         } else if (ev.type === "token") {
           patchTurn(idx, (t) => ({

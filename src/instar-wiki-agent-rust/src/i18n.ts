@@ -17,6 +17,8 @@ export interface Strings {
   placeholder: string;
   thinking: string;
   search: string;
+  executing: string;
+  rejecting: string;
   thought: string;
   interface_language: string;
   language_note: string;
@@ -37,6 +39,8 @@ export const STRINGS: Record<Lang, Strings> = {
       "Type your question here, e.g. 'How do I configure the INSTAR MQTT Broker?'",
     thinking: "Thinking",
     search: "Searching the wiki",
+    executing: "Executing",
+    rejecting: "Rejecting",
     thought: "Thought",
     interface_language: "Interface language",
     language_note:
@@ -60,6 +64,8 @@ export const STRINGS: Record<Lang, Strings> = {
       "Gib hier deine Frage ein, z. B. 'Wie konfiguriere ich den INSTAR MQTT Broker?'",
     thinking: "Denke nach",
     search: "Durchsuche das Wiki",
+    executing: "Führe aus",
+    rejecting: "Lehne ab",
     thought: "Nachgedacht",
     interface_language: "Oberflächensprache",
     language_note:
