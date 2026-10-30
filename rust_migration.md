@@ -500,7 +500,7 @@ Known state: `investigate_device` is callable from the model and reads; it
 has **no write path**, so it physically cannot mutate the camera. The
 propose/approval/actor path is Steps 3–5.
 
-#### Step 3 — `propose_device_changes` + approval pause ⬜
+#### Step 3 — `propose_device_changes` + approval pause ✅
 
 `core/agent.rs`: the second camera branch —
 `propose_device_changes(changes_json)`: JSON-string array in; invalid JSON →
@@ -518,6 +518,43 @@ stays 1:1.
 *Exit criteria:* invalid-JSON / invalid-changes / awaiting-and-stored tests
 green (mirror the three propose tests in `test_camera.py`) → plan + report
 updated → commit.
+
+Done 2026-10-30. Delivered:
+- `core/approvals.rs` (new): process-global parking store (`park`/`take`/
+  `peek`) + `pending_from_tool_output` (the `tool_node` capture shape-check)
+  + 2 unit tests. Test concurrency note: tests must NOT call
+  `clear_for_tests()` mid-suite (parallel threads share the store) —
+  unique plan ids keep tests apart.
+- `core/events.rs`: `AgentEvent::Approval { plan_id, changes,
+  expires_in_seconds }` — terminal, `carries_text()` false, wire-shape test
+  pins the exact JSON (frozen contract: `type`/`plan_id`/`changes`/
+  `expires_in_seconds`; Python's extra `type`/`message` fields dropped by
+  design — the panel localizes in Step 5).
+- `core/agent.rs`: `AgentState.pending_plan` (parity: LangGraph state key);
+  `propose_device_changes` with the exact Python check order (no camera → `NO_CAMERA_MESSAGE`
+  → invalid JSON → `validate_changes` → success); `run_tool` now `&mut`
+  with the `propose_device_changes` branch (missing arg →
+  `missing 'changes_json' argument`; capture into `pending_plan` via the
+  same defensive shape-check); `run_stream` parks a captured plan and ends
+  the turn with `Approval` (expires = `settings.max_plan_age_seconds`)
+  instead of `Done`; `propose_device_changes_schema()` (description = the
+  Python docstring near-verbatim) added to the 4-tool vec.
+- `src/agent.ts`: `approval` variant added to `AgentEvent`.
+- Tests added (7): `park_and_take_roundtrip_is_removal`,
+  `capture_requires_the_exact_awaiting_shape` (approvals.rs); and in
+  agent.rs `propose_rejects_invalid_plan_and_writes_nothing` (parity:
+  `sensitivity` error, no plan), `propose_returns_awaiting_approval_with_a_validated_plan`
+  (12-hex id, normalized `key:"1"`, `created_at` ≈ now, verbatim freeze
+  message, nothing parked at tool level), `propose_rejects_malformed_json`,
+  `propose_without_camera_is_unconfigured_not_a_crash`, and E2E
+  `run_stream_pauses_for_approval_instead_of_completing` (scripted
+  evaluator → propose call → narration): asserts
+  `thinking` → `search` → token(s) → terminal `Approval`, park
+  `take()`-able then gone, zero camera traffic, no `Done`/`Error`.
+- Two stale tool-name assertions updated to the 4-tool list.
+
+Exit evidence (2026-10-30, HKT): cargo test 96/96; npm test 5/5 +
+`npm run build` clean; Python parity trio 93 passed / 1 skipped.
 
 #### Step 4 — `resolve_approval` IPC + server-side gates ⬜
 

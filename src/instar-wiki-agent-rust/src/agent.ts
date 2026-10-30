@@ -15,6 +15,10 @@ export type AgentEvent =
   | { type: "status"; code: AgentStatus }
   | { type: "token"; text: string }
   | { type: "done"; text: string }
+  // Terminal (Step 3): a camera plan awaits the user's decision. Nothing has
+  // been written; Step 4 resolves it via `resolve_approval(plan_id, ...)`.
+  // Localized by the approval panel (Step 5).
+  | { type: "approval"; plan_id: string; changes: unknown[]; expires_in_seconds: number }
   | { type: "error"; text: string };
 
 export type AgentEventListener = (event: AgentEvent) => void;

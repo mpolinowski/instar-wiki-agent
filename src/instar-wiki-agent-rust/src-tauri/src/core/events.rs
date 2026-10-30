@@ -4,11 +4,16 @@
 //! ```text
 //! {"type":"status","code":"thinking" | "search"}
 //! {"type":"token","text":"…"}
-//! {"type":"done","text":"…"}     terminal, success
-//! {"type":"error","text":"…"}    terminal, failure
+//! {"type":"done","text":"…"}                  terminal, success
+//! {"type":"approval","plan_id":"…","changes":[…],"expires_in_seconds":600}
+//!                                            terminal — a camera plan awaits
+//!                                            the user's decision (Step 4's
+//!                                            `resolve_approval` resumes it)
+//! {"type":"error","text":"…"}                 terminal, failure
 //! ```
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// A progress code carried by [`AgentEvent::Status`]. Kept as the exact
 /// strings the Python app emits (`"thinking"`, `"search"`); the UI localizes.
@@ -34,15 +39,26 @@ pub enum AgentEvent {
     Token { text: String },
     /// Terminal: the run finished; payload is the full answer text.
     Done { text: String },
+    /// Terminal: the turn ended with a validated camera plan awaiting the
+    /// user's decision. Nothing has been written (parity: Python's
+    /// `("approval", payload)` from `stream_query` / the LangGraph
+    /// interrupt; the payload shape — `plan_id`, `changes`,
+    /// `expires_in_seconds` — is the frozen IPC contract, Step 4's
+    /// `resolve_approval` consumes this `plan_id`).
+    Approval {
+        plan_id: String,
+        changes: Value,
+        expires_in_seconds: i64,
+    },
     /// Terminal: the run failed; payload is the error description.
     Error { text: String },
 }
 
 impl AgentEvent {
-    /// True when this event ends the turn (done or error).
+    /// True when this event ends the turn (done, approval or error).
     #[must_use]
     pub fn is_terminal(&self) -> bool {
-        matches!(self, Self::Done { .. } | Self::Error { .. })
+        matches!(self, Self::Done { .. } | Self::Approval { .. } | Self::Error { .. })
     }
 
     /// True when the event carries visible answer text (token or done).
@@ -73,5 +89,19 @@ mod tests {
         let err = AgentEvent::Error { text: "x".into() };
         assert!(err.is_terminal() && !err.carries_text()); // error text is a description, not the answer
         assert!(!AgentEvent::Status { code: StatusKind::Search }.carries_text());
+
+        // The approval wire shape is the frozen IPC contract (Step 4 keys
+        // off plan_id; Step 5 renders `changes`).
+        let approval = AgentEvent::Approval {
+            plan_id: "abcdef123456".into(),
+            changes: serde_json::json!([{"command_id": "odattr", "params": {"enable": "1"}}]),
+            expires_in_seconds: 600,
+        };
+        let wire = serde_json::to_string(&approval).expect("serialize");
+        assert_eq!(
+            wire,
+            r#"{"type":"approval","plan_id":"abcdef123456","changes":[{"command_id":"odattr","params":{"enable":"1"}}],"expires_in_seconds":600}"#
+        );
+        assert!(approval.is_terminal() && !approval.carries_text());
     }
 }

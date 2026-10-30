@@ -6,6 +6,7 @@
 //! shell of `#[tauri::command]` wrappers over [`agent::run_stream`].
 
 pub mod agent;
+pub mod approvals;
 pub mod camera;
 pub mod commands;
 pub mod config;
@@ -15,6 +16,7 @@ pub mod messages;
 pub mod tools;
 
 pub use agent::{Agent, AgentState, Evaluation, EventSink, VecSink};
+pub use approvals::PendingPlan;
 pub use events::{AgentEvent, StatusKind};
 pub use llm::{CompleteResult, CompleteToolCall, LlmClient, LlmError, SseStream, StreamChunk};
 pub use messages::{Message, Role, ToolCall, ToolCallFunction};

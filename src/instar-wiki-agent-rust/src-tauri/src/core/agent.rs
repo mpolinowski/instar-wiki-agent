@@ -78,6 +78,12 @@ pub struct AgentState {
     pub german: bool,
     /// Per-invocation tool binding: the search endpoints the evaluator picked.
     pub search: SearchTool,
+    /// A validated camera plan captured by `run_tool` (parity: LangGraph's
+    /// `pending_plan` state key + the `tool_node` capture block) — set by a
+    /// successful `propose_device_changes`, consumed once by `run_stream`
+    /// which parks it and emits the terminal `approval` event. Nothing is
+    /// written from anywhere in the loop.
+    pub pending_plan: Option<crate::core::approvals::PendingPlan>,
 }
 
 impl AgentState {
@@ -91,6 +97,7 @@ impl AgentState {
             query,
             german: false,
             search: SearchTool::new("", ""),
+            pending_plan: None,
         }
     }
 }
@@ -146,6 +153,26 @@ impl Agent {
 
         match self.run_loop(&mut state, sink).await {
             Ok(full) => {
+                // Loop ended WITH a validated camera plan (parity:
+                // `route_after_agent` → `approval_node` → `interrupt()`):
+                // park it for `resolve_approval` (Step 4) and terminate with
+                // the `approval` event instead of `done`. Nothing has been
+                // written — the store is the last stop between proposal and
+                // execution.
+                if let Some(plan) = state.pending_plan.take() {
+                    crate::core::approvals::park(plan.clone());
+                    let _ = emit(
+                        sink,
+                        AgentEvent::Approval {
+                            plan_id: plan.plan_id,
+                            changes: plan.changes,
+                            // Parity: Python's interrupt payload carries
+                            // `settings.max_plan_age_seconds` verbatim.
+                            expires_in_seconds: self.settings.max_plan_age_seconds as i64,
+                        },
+                    );
+                    return Ok(());
+                }
                 let _ = emit(sink, AgentEvent::Done { text: full });
             }
             Err(desc) => {
@@ -250,7 +277,12 @@ impl Agent {
         messages.extend(state.messages.iter().cloned());
         // Per-invocation tool binding (§4.3): the search tool carries the
         // evaluator's endpoints; the schemas shown to the model never do.
-        let tools = vec![SearchTool::schema(), ScrapeTool::schema(), investigate_device_schema()];
+        let tools = vec![
+            SearchTool::schema(),
+            ScrapeTool::schema(),
+            investigate_device_schema(),
+            propose_device_changes_schema(),
+        ];
 
         let mut stream = self
             .llm
@@ -349,7 +381,11 @@ impl Agent {
     /// `tool_node` — dispatch one tool call. Tool-level failures come back as
     /// the exact Python error strings and do NOT end the run: they are
     /// delivered to the model as the call's result (loop keeps going).
-    async fn run_tool(&self, state: &AgentState, call: &ToolCall) -> String {
+    ///
+    /// `propose_device_changes` is different: a successful proposal captures
+    /// the plan into `state.pending_plan` (parity: `tool_node`'s capture
+    /// block) and `run_stream` ends the turn with the `approval` event.
+    async fn run_tool(&self, state: &mut AgentState, call: &ToolCall) -> String {
         // The model's arguments is a JSON object string (raw, per risk 2).
         // Invalid JSON → `Tool call failed: …` (parity: LangChain's parsed
         // `dict(args)` raises inside `tool_node`'s try/except).
@@ -371,6 +407,20 @@ impl Agent {
             "investigate_device" => match arguments.get("command_id").and_then(Value::as_str) {
                 Some(command_id) => self.investigate_device(command_id).await,
                 None => format!("{TOOL_CALL_FAILED_PREFIX}missing 'command_id' argument"),
+            },
+            "propose_device_changes" => match arguments.get("changes_json").and_then(Value::as_str) {
+                Some(changes_json) => {
+                    let output = self.propose_device_changes(changes_json);
+                    // `tool_node` capture: ONLY an ok+awaiting plan parks —
+                    // the same defensive shape check as Python.
+                    if let Ok(parsed) = serde_json::from_str::<Value>(&output) {
+                        if let Some(plan) = crate::core::approvals::pending_from_tool_output(&parsed) {
+                            state.pending_plan = Some(plan);
+                        }
+                    }
+                    output
+                }
+                None => format!("{TOOL_CALL_FAILED_PREFIX}missing 'changes_json' argument"),
             },
             other => format!("{TOOL_NOT_FOUND_PREFIX}{other}"),
         }
@@ -452,6 +502,59 @@ impl Agent {
         // — a *character* slice of the serialized payload (not bytes).
         let serialized = serde_json::to_string(&payload).expect("built-in JSON values serialize");
         serialized.chars().take(self.settings.max_response_length).collect()
+    }
+
+    /// `propose_device_changes` (parity: `agent.py::propose_device_changes`)
+    /// — validate a change plan and hand it back for user approval.
+    ///
+    /// This NEVER writes. The exact Python check order (each short-circuits
+    /// with its own error string):
+    /// 1. no camera configured   → `{"ok": false, "error": <NO_CAMERA_MESSAGE>}`
+    /// 2. `changes_json` invalid JSON → `changes_json is not valid JSON: …`
+    /// 3. `validate_changes`      → the registry's own `ValueError` text
+    /// 4. success                 → `{"ok": true, "status":
+    ///    "awaiting_user_approval", "plan": {plan_id, changes, created_at},
+    ///    "message": "No device changes have been made. …"}` — key order
+    ///    pinned by Python's dict literal (serde `preserve_order`).
+    pub fn propose_device_changes(&self, changes_json: &str) -> String {
+        if self
+            .settings
+            .device
+            .as_ref()
+            .is_none_or(|device| !device.configured())
+        {
+            return tool_payload(&json!({"ok": false, "error": config::NO_CAMERA_MESSAGE}));
+        }
+
+        let changes: Value = match serde_json::from_str(changes_json) {
+            Ok(v) => v,
+            Err(e) => return tool_payload(&json!({"ok": false, "error": format!("changes_json is not valid JSON: {e}")})),
+        };
+
+        let validated = match crate::core::commands::validate_changes(&changes) {
+            Ok(changes) => changes,
+            Err(e) => return tool_payload(&json!({"ok": false, "error": e.message})),
+        };
+
+        let plan_id = uuid::Uuid::new_v4().simple().to_string()[..12].to_owned();
+        // Key order mirrors Python's dict literals (serde `preserve_order`).
+        let mut plan = serde_json::Map::new();
+        plan.insert("plan_id".into(), Value::String(plan_id));
+        plan.insert("changes".into(), serde_json::to_value(&validated).expect("validated changes serialize"));
+        plan.insert("created_at".into(), Value::from(crate::core::camera::now_epoch_f64()));
+
+        let mut payload = serde_json::Map::new();
+        payload.insert("ok".into(), Value::Bool(true));
+        payload.insert("status".into(), Value::String("awaiting_user_approval".into()));
+        payload.insert("plan".into(), Value::Object(plan));
+        payload.insert(
+            "message".into(),
+            Value::String(
+                "No device changes have been made. The user must review and approve this plan before anything is written to the camera."
+                    .into(),
+            ),
+        );
+        tool_payload(&Value::Object(payload))
     }
 }
 
@@ -537,6 +640,43 @@ pub fn investigate_device_schema() -> Value {
                     }
                 },
                 "required": ["command_id"]
+            }
+        }
+    })
+}
+
+/// `propose_device_changes` tool schema. The description is the Python
+/// docstring near-verbatim — it is the model's contract for what a plan
+/// looks like, and the pause semantics (the tool NEVER writes).
+#[must_use]
+pub fn propose_device_changes_schema() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": "propose_device_changes",
+            "description": "Validate a proposed camera configuration plan WITHOUT writing it. \
+                Input: a JSON string of an array of change objects: \
+                {\"command_id\": \"<id>\", \"key\"?: <area|type|ename>, \"params\": {field: value}} \
+                - flat commands (e.g. odattr, alarmattr) have no \"key\". \
+                e.g. {\"command_id\": \"odattr\", \"params\": {\"enable\": \"1\"}} \
+                - group commands must include \"key\": \
+                {\"command_id\": \"mdattr\", \"key\": 1, \"params\": {\"enable\": \"1\", \"s\": \"85\"}} \
+                {\"command_id\": \"scheduleex\", \"key\": \"planrec\", \"params\": {\"week0\": \"P...96 chars\"}} \
+                - each command appears AT MOST ONCE per key in a plan: to change several \
+                fields of one command, bundle them all into that entry's \"params\". \
+                e.g. {\"command_id\": \"alarmattr\", \"params\": {\"linkperson\": \"1\", \"armed\": \"1\"}} \
+                This tool NEVER writes to the camera. It returns the validated plan and \
+                the program pauses; the user must press \"Approve\" (or \"Reject\") before \
+                anything is written to the camera.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "changes_json": {
+                        "type": "string",
+                        "description": "The JSON array of change objects to validate (see the tool description for the exact shape)."
+                    }
+                },
+                "required": ["changes_json"]
             }
         }
     })
@@ -912,12 +1052,12 @@ mod tests {
         assert!(system_prompt.contains("Always answer in German."));
         assert!(body["messages"][1]["content"].as_str().unwrap().ends_with("Wie richte ich MQTT ein?"));
 
-        // All three tools exposed; model-visible args limited to
-        // query+limit / url / command_id — no wiki endpoints, and (Step 2)
-        // no device URL or credentials leaked into the schema (§4.3).
+        // All four tools exposed; model-visible args limited to
+        // query+limit / url / command_id / changes_json — no wiki endpoints,
+        // and (Step 2) no device URL or credentials leaked into the schema (§4.3).
         let tools = body["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
-        assert_eq!(names, vec!["search_instar_wiki", "scrape_wiki_page", "investigate_device"]);
+        assert_eq!(names, vec!["search_instar_wiki", "scrape_wiki_page", "investigate_device", "propose_device_changes"]);
         let wire = serde_json::to_string(body).unwrap();
         assert!(!wire.contains("search.instar.wiki"));
 
@@ -1414,12 +1554,149 @@ mod tests {
             .iter()
             .map(|t| t["function"]["name"].as_str().unwrap().to_owned())
             .collect();
-        assert_eq!(names, vec!["search_instar_wiki", "scrape_wiki_page", "investigate_device"]);
+        assert_eq!(names, vec!["search_instar_wiki", "scrape_wiki_page", "investigate_device", "propose_device_changes"]);
 
         // The system prompt steers the model into the camera rules + registry.
         let system_prompt = body["messages"][0]["content"].as_str().unwrap();
         assert!(system_prompt.contains("CAMERA SETTINGS"));
         assert!(system_prompt.contains("getodattr"), "the command reference is in the prompt");
         assert!(system_prompt.contains("Never bypass approval"), "the write-gate rule travels with the tool");
+    }
+
+    // -- propose_device_changes + the approval pause (Phase 8, Step 3) ------
+
+    /// Parity: `tests/test_camera.py::test_propose_rejects_invalid_plan_and_writes_nothing`.
+    /// The offending field name is in the error; a failed validation mints no plan.
+    #[tokio::test]
+    async fn propose_rejects_invalid_plan_and_writes_nothing() {
+        let server = MockServer::start().await; // configured here, but nothing mounted — any write would 404
+        let agent = Agent::with_settings(client_for(&server), camera_settings(&server.uri()));
+
+        let raw = agent.propose_device_changes(r#"[{"command_id": "mdattr", "key": 1, "params": {"sensitivity": "50"}}]"#);
+        let payload: Value = serde_json::from_str(&raw).expect("tool results are JSON strings");
+
+        assert_eq!(payload["ok"], json!(false));
+        assert!(payload["error"].as_str().expect("error is a string").contains("sensitivity"), "error names the unknown field: {raw}");
+        assert!(payload.get("plan_id").is_none() && payload.get("plan").is_none(), "a failed plan mints no plan");
+        assert_ne!(payload.get("status"), Some(&json!("awaiting_user_approval")));
+    }
+
+    /// Parity: `tests/test_camera.py::test_propose_returns_awaiting_approval_and_a_stored_plan`.
+    /// `ok` + `awaiting_user_approval` + a 12-hex plan id, the *normalized*
+    /// changes (group key preserved as a string), `created_at` set for the
+    /// expiry gate — and, at tool level, the store sees nothing yet: parking
+    /// belongs to the loop-end capture.
+    #[tokio::test]
+    async fn propose_returns_awaiting_approval_with_a_validated_plan() {
+        let server = MockServer::start().await;
+        let agent = Agent::with_settings(client_for(&server), camera_settings(&server.uri()));
+
+        let raw = agent.propose_device_changes(r#"[{"command_id": "mdattr", "key": 1, "params": {"enable": "1"}}]"#);
+        let payload: Value = serde_json::from_str(&raw).expect("tool results are JSON strings");
+
+        assert_eq!(payload["ok"], json!(true));
+        assert_eq!(payload["status"], json!("awaiting_user_approval"));
+
+        let plan_id = payload["plan"]["plan_id"].as_str().expect("12-hex plan_id").to_owned();
+        assert_eq!(plan_id.len(), 12);
+        assert!(plan_id.bytes().all(|b| b.is_ascii_hexdigit()), "uuid4 hex, first 12 chars: {plan_id}");
+
+        assert_eq!(
+            payload["plan"]["changes"],
+            json!([{"command_id": "mdattr", "key": "1", "params": {"enable": "1"}}]),
+            "validate_changes normalization (string key, string params)"
+        );
+
+        let created = payload["plan"]["created_at"].as_f64().expect("created_at is a number");
+        assert!((crate::core::camera::now_epoch_f64() - created).abs() < 5.0, "created_at is 'now' (Step 4's expiry gate)");
+
+        assert!(payload["message"]
+            .as_str()
+            .expect("message present")
+            .starts_with("No device changes have been made"), "the freeze message is verbatim: {raw}");
+
+        assert!(crate::core::approvals::peek(&plan_id).is_none(), "the tool level parks nothing");
+    }
+
+    /// Parity: `tests/test_camera.py`'s invalid-JSON propose case — the error
+    /// keeps the Python phrasing (`changes_json is not valid JSON: …`).
+    #[tokio::test]
+    async fn propose_rejects_malformed_json() {
+        let server = MockServer::start().await;
+        let agent = Agent::with_settings(client_for(&server), camera_settings(&server.uri()));
+
+        let raw = agent.propose_device_changes("[{command_id: odattr]");
+        let payload: Value = serde_json::from_str(&raw).expect("tool results are JSON strings");
+        assert_eq!(payload["ok"], json!(false));
+        assert!(payload["error"].as_str().expect("error").starts_with("changes_json is not valid JSON"), "{raw}");
+    }
+
+    /// Parity: `tests/test_camera.py`'s missing-camera propose case — one
+    /// structured NO_CAMERA_MESSAGE, no crash, no network traffic.
+    #[tokio::test]
+    async fn propose_without_camera_is_unconfigured_not_a_crash() {
+        let server = MockServer::start().await;
+        let agent = Agent::with_settings(client_for(&server), no_camera_settings());
+
+        let raw = agent.propose_device_changes(r#"[{"command_id": "odattr", "params": {"enable": "1"}}]"#);
+        let payload: Value = serde_json::from_str(&raw).expect("tool results are JSON strings");
+        assert_eq!(payload["ok"], json!(false));
+        assert_eq!(payload["error"], json!(config::NO_CAMERA_MESSAGE));
+        assert!(server.received_requests().await.unwrap().is_empty(), "no camera traffic on a failed proposal");
+    }
+
+    /// The loop-end pause (parity: LangGraph's `interrupt()` after a captured
+    /// `pending_plan`): a valid proposal ends the run with the terminal
+    /// `approval` event — NOT `done` — parks the plan for Step 4's
+    /// `resolve_approval`, and sends zero camera traffic.
+    #[tokio::test]
+    async fn run_stream_pauses_for_approval_instead_of_completing() {
+        let server = MockServer::start().await;
+        mock_evaluator("en", &server, 1).await;
+        mock_tool_decision(
+            &server,
+            "propose_device_changes",
+            "call_plan",
+            &[r#"{"changes_json": "[{\"command_id\": \"mdattr\", \"key\": 1, \"params\": {\"enable\": \"1\"}}]"}"#],
+        )
+        .await;
+        mock_text_answer(&server, &["Here is a plan for your approval."]).await;
+
+        let agent = Agent::with_settings(client_for(&server), camera_settings(&server.uri()));
+        let mut sink = VecSink::default();
+        agent
+            .run_stream(AgentState::new("Please enable motion detection in area 1."), &mut sink)
+            .await
+            .expect("run_stream returns Ok even on a parked turn");
+
+        // thinking → proposal cue → narration tokens → terminal approval.
+        let events = &sink.events;
+        assert_eq!(events.first(), Some(&Ev::Status { code: StatusKind::Thinking }));
+        assert_eq!(events.get(1), Some(&Ev::Status { code: StatusKind::Search }));
+        assert!(
+            events.iter().any(|e| matches!(e, Ev::Token { .. })),
+            "the model's narration still streams before the pause: {events:?}"
+        );
+
+        let Ev::Approval { plan_id, changes, expires_in_seconds } = events.last().cloned().expect("a terminal event") else {
+            panic!("the turn must end with the approval event, got: {events:?}");
+        };
+        assert_eq!(expires_in_seconds, 600, "settings.max_plan_age_seconds verbatim");
+        assert_eq!(changes, json!([{"command_id": "mdattr", "key": "1", "params": {"enable": "1"}}]));
+
+        // Parked exactly this plan, keyed by plan_id (Step 4's `take` target).
+        let parked = crate::core::approvals::take(&plan_id).expect("parked under plan_id");
+        assert_eq!(parked.changes, changes);
+        assert_eq!(crate::core::approvals::take(&plan_id), None, "a plan resolves exactly once");
+
+        // No `done`, no `error` — the turn is PARKED, not finished, not failed.
+        assert!(events.iter().all(|e| !matches!(e, Ev::Done { .. } | Ev::Error { .. })), "{events:?}");
+
+        // And NOTHING reached the camera: the traffic is the 3 LLM calls only.
+        let requests = server.received_requests().await.expect("requests recorded");
+        assert!(
+            requests.iter().all(|r| r.method == wiremock::http::Method::POST),
+            "zero camera traffic before an approval: {requests:?}"
+        );
     }
 }

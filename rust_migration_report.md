@@ -883,3 +883,91 @@ session ends, so the next session resumes from a file, not from memory.*
   `assert_eq!` over a registry sees it. The fix is structural — a
   byte-exact golden string for each prose segment, committed — so the next
   "I'm close" prompt would go red, not green.
+
+### Step 3 — `propose_device_changes` + approval pause ✅ DONE 2026-10-30
+- **Delivered**
+  - `core/approvals.rs` (new): the process-global parking store — `park` /
+    `take` / `peek` + the `tool_node` capture shape-check
+    (`pending_from_tool_output`: only `ok=true` +
+    `status="awaiting_user_approval"` + a `plan` with `plan_id` + list
+    `changes` parks; everything else passes through). Two unit tests.
+  - `core/events.rs`: new terminal event
+    `AgentEvent::Approval { plan_id, changes, expires_in_seconds }` — the
+    frozen wire shape is pinned by a serialization test
+    (`{"type":"approval","plan_id":"…","changes":[…],"expires_in_seconds":600}`);
+    `is_terminal()` includes it; `carries_text()` stays false.
+  - `core/agent.rs`:
+    - `AgentState.pending_plan: Option<PendingPlan>` (parity: LangGraph's
+      state key, captured in `tool_node`).
+    - `Agent::propose_device_changes(changes_json)` — the exact Python check
+      order: no camera → `NO_CAMERA_MESSAGE`; invalid JSON →
+      `changes_json is not valid JSON: …`; `validate_changes` → its
+      `ValueError` text; success → `{ok, status:"awaiting_user_approval",
+      plan:{plan_id (uuid4 hex[:12]), changes (normalized), created_at
+      (epoch seconds)}, message}` with the verbatim freeze message. **Never
+      writes.** Key order mirrors Python's dict literals
+      (`serde_json` `preserve_order` + explicit `Map` insertion).
+    - `run_tool` is now `&mut AgentState` and gained the
+      `propose_device_changes` branch (missing arg →
+      `Tool call failed: missing 'changes_json' argument`; on a valid
+      proposal the capture stores the plan in `state.pending_plan` — via
+      the same defensive `pending_from_tool_output` check as Python's
+      `tool_node`).
+    - `run_stream`: after `run_loop` finishes, a captured plan is parked
+      (`approvals::park`) and the turn terminates with the `approval`
+      event (`expires_in_seconds` = `settings.max_plan_age_seconds`)
+      instead of `done` — exactly Python's `interrupt()` →
+      `("approval", payload)` surface. `done` / `error` paths unchanged.
+    - `propose_device_changes_schema()` (description = the Python docstring
+      near-verbatim) added to the 4-tool binding; the two stale
+      three-tool name assertions now assert the 4-tool list.
+  - `src/agent.ts`: `approval` variant added to the `AgentEvent` union —
+    the TS wire is 1:1 with the Rust enum.
+  - Tests (+7): 2 store/capture tests in `approvals.rs`; in `agent.rs` —
+    `propose_rejects_invalid_plan_and_writes_nothing` (parity: the
+    `sensitivity` error names the field, no plan mints),
+    `propose_returns_awaiting_approval_with_a_validated_plan` (12-hex
+    `plan_id`, normalized `key:"1"` + string params, `created_at` ≈ now,
+    verbatim message, nothing parked at tool level),
+    `propose_rejects_malformed_json`,
+    `propose_without_camera_is_unconfigured_not_a_crash` (zero network),
+    and E2E `run_stream_pauses_for_approval_instead_of_completing`
+    (scripted evaluator → propose call → narration): asserts
+    `thinking` → `search` → narration token(s) → terminal `approval`,
+    `take()` returns the parked plan once then `None`, no `done`/`error`,
+    and **zero camera traffic** — the only requests were the 3 LLM calls.
+- **Green gate**
+  - `cargo test --lib`: 96 passed / 0 failed (89 baseline + 7 new).
+  - `npm test`: 5 passed; `npm run build`: clean, no TS errors.
+  - Python parity trio (`uv run --with pytest-timeout pytest
+    tests/test_camera.py tests/test_codebase.py tests/test_evaluator.py
+    -q --timeout=120`): 93 passed, 1 skipped (live-camera test), 1 warning.
+- **Issues + time**
+  1. **Parallel-test hazard in the parking store (caught before it
+     bit).** `clear_for_tests()` wipes the shared table, but lib tests run
+     on parallel threads — one test's clear could erase another test's
+     parked plan between its `park` and `take`. Removed the blanket clears
+     from step 3's tests and left a NOTE in `approvals.rs`: tests must use
+     unique plan ids (uuid4 in the E2E test → collision-free) and only
+     `take()` their own. Step 4's tests must follow the same discipline.
+  2. **`LazyLock` for the static store.** `Mutex<HashMap<..>>::new(HashMap::new())`
+     is not const-initializable on this toolchain (Rust 1.98.1);
+     `std::sync::LazyLock<Mutex<HashMap<…>>>` fixes it without a dep —
+     same idiom, no API change.
+  3. **Two stale three-tool assertions** in `agent.rs` tests broke the
+     moment the 4th tool entered the binding — updated in place (this is
+     exactly the kind of test that "proves the old behaviour" and had to
+     be re-pointed, not deleted).
+  4. **Time taken:** 2026-10-30, ~19:30 → ~21:25 HKT (≈ 1.9 h active,
+     including the full gate runs): `approvals.rs` + store tests, event
+     variant + wire test, `AgentState.pending_plan`, the
+     `propose_device_changes` method + 5 agent tests + E2E, the schema +
+     tool-binding update, TS union, plan + report.
+- **Difficulty read:** the tool itself ported almost verbatim from
+  `agent.py` — check order, error strings, the freeze message. The real
+  work was the *pause semantics*: Python gets them for free from LangGraph
+  (`interrupt()` + a checkpointer), so we had to invent the equivalent
+  surface (a parking store + a new terminal event + a loop-end capture)
+  while keeping the wire contract identical. That's three small moving
+  parts where Python had one — hence the discipline around the store's
+  test isolation and the exact-shape capture check.
