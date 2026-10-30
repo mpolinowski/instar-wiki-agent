@@ -33,6 +33,11 @@ pub enum AgentError {
     /// `open_url` target rejected before it reached the opener plugin.
     #[error("Refused: only http(s) URLs may be opened (got {0})")]
     Refused(String),
+    /// Settings could not be loaded (missing/invalid environment). The
+    /// message is verbatim Python's `get_settings()` startup error — the
+    /// user must be able to act on it (copy `.env.example`, fill the keys).
+    #[error("{0}")]
+    Config(String),
 }
 
 /// The concurrent-run guard (plan step 13: "per-window
@@ -92,6 +97,16 @@ pub async fn stream_ask(
     channel: Channel<AgentEvent>,
     guard: State<'_, RunGuard>,
 ) -> Result<String, AgentError> {
+    // Settings are loaded per call — the Python app reads them at startup
+    // (`get_settings()`); doing it here keeps the core Tauri-free and means
+    // a broken `.env` fails the call with the verbatim Python error instead
+    // of silently running camera-less. Checked before the slot is claimed,
+    // so a bad config never shows up as "busy".
+    let settings = match crate::core::config::Settings::load() {
+        Ok(settings) => settings,
+        Err(error) => return Err(AgentError::Config(error.message)),
+    };
+
     let slot = guard.0.clone();
     let mine = Arc::new(());
     slot.claim(&mine)?; // Busy while a turn is in flight; that run keeps going
@@ -101,7 +116,7 @@ pub async fn stream_ask(
     let task_slot = slot.clone();
     let task_mine = mine.clone();
     let join = tauri::async_runtime::spawn(async move {
-        let outcome = Agent::new(LlmClient::default())
+        let outcome = Agent::with_settings(LlmClient::default(), settings)
             .run_stream(AgentState::new(query), &mut ChannelSink(channel))
             .await;
         // Release even if the awaiting shell is gone (see `RunSlot` docs).

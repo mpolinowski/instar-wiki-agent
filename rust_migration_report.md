@@ -808,3 +808,78 @@ session ends, so the next session resumes from a file, not from memory.*
   and reference code disagreed on the count, and all three were plausibly
   green. Cheap to find once you count from primary sources; expensive to
   ship otherwise.
+
+### Step 2 — Read-only `investigate_device` tool ✅ DONE 2026-10-30
+
+- **Delivered**
+  - `core/agent.rs`: `Agent` gains `pub settings: config::Settings` (+
+    `with_settings(llm, settings)`; `Agent::new(llm)` still works,
+    camera-less). The `investigate_device(command_id)` tool (read-only,
+    via `camera::current_state`), the `run_tool` dispatch branch, and
+    `investigate_device_schema()` (model-visible arg is `command_id` only).
+    Tool list is now 3. Six new mirror tests: missing-camera structured
+    error, unknown-id (lists the 20 ids, checked before device state), flat
+    success shape, group success shape with Python's `sorted()` group-key
+    order (a "2" sorts before a "10"), a device-500 structured error, and
+    an end-to-end wiremock turn asserting the schema is offered, the tool
+    result lands in context, and the loop completes.
+  - `core/config.rs`: `CAMERA_SYSTEM_RULES` ported verbatim + the two prose
+    segments (base + rules) re-verified byte-exact against `agent.py`;
+    `system_prompt` reworked to the exact Python assembly
+    (`BASE` + language + `CAMERA_SYSTEM_RULES` + `command_reference()`).
+    `CODEBASE_RULES` deliberately held back until Phase 9 (see issues).
+  - Three golden-string tests lock the prompt prose so this class of
+    regression can't go quiet again (see below).
+  - `commands.rs` (Tauri): `stream_ask` now loads `Settings` per call and
+    builds the agent via `with_settings`; a config failure surfaces as a
+    new `AgentError::Config` carrying Python's verbatim `get_settings()`
+    message (checked before the slot is claimed, so a broken `.env` never
+    reads as "busy").
+- **Green gate for the step (re-run 2026-10-30, not assumed):**
+  `cargo test` **89 passed / 0 failed** (86 prior + 3 golden/structural);
+  `npm test` **5/5**; `npm run build` clean; Python parity trio
+  `pytest tests/test_camera.py tests/test_codebase.py
+  tests/test_evaluator.py --timeout=120` → **93 passed, 1 skipped**
+  (`test_live_camera_read_only` — no camera reachable from this box).
+  Plus: the Rust EN system prompt is a **byte-exact** match of
+  Python's `_system_prompt` up to the (Phase-9) codebase segment
+  (8019-char shared segment, verified end-to-end), and DE differs from EN
+  only in the reply-language line.
+- **Issues hit & fixed**
+  1. **The system prompt was *not* byte-exact, and a byte-parity probe
+     caught it.** Comparing Rust's `system_prompt` to Python's
+     `_system_prompt` exposed that `BASE_SYSTEM_PROMPT` was missing the
+     phrase *"and helps configure the user's own INSTAR camera"* — a
+     word-drop from the Phase-5 base-prompt port, made **before the camera
+     feature existed**, so nothing earlier could have noticed. Fixed the
+     base string, then added `CAMERA_SYSTEM_RULES` verbatim. **Lesson: the
+     prompt is part of the model contract; a port that is "close" is not
+     done. A byte/character comparison against the reference — not a
+     `contains("CAMERA SETTINGS")` — is the only way to know.**
+  2. **The `scheduleex` Weekday-Sat/week6 line initially rendered with the
+     field's bounds/description text missing.** That was the same class of
+     drop surfacing at the *registry* edge; the per-field
+     `bounds_text`/`brief` tests in `commands.rs` (already present from
+     Step 1) are what keep it honest.
+  3. **`serde_json::Map` borrow fight** while building the group entry
+     `{"key": k, **fields}` — `Map::get` borrows, so the initial
+     two-closure form failed to compile (a key not in scope in the second
+     closure). Resolved with a single pass over the sorted keys, cloning
+     each field out as we go. Purely a Rust idiom issue; no behavioural
+     change.
+  4. **Parity checks need `uv run python`, not `python3`.** The plain
+     interpreter lacks the project deps (`langchain` etc.). Every
+     reference-extraction in this step went through `uv run python`.
+- **Time taken**
+  - 2026-10-30 (this step, ~15:13 → ~16:30 HKT): implemented
+    `investigate_device` + schema + dispatch + 6 tests, ported
+    `CAMERA_SYSTEM_RULES`, reworked `system_prompt`, added the 3 golden
+    pins, ran the byte-parity probe twice (caught the base-prompt word-drop),
+    fixed it, closed the probe, re-ran the full gate, updated plan + report.
+    ~1.25 h active.
+- **Difficulty read:** the tool itself is a small, well-typed addition and
+  mirrored almost directly from `agent.py`. The real cost was the **system-
+  prompt parity surface**: it is prose, not code, so no type checker or
+  `assert_eq!` over a registry sees it. The fix is structural — a
+  byte-exact golden string for each prose segment, committed — so the next
+  "I'm close" prompt would go red, not green.

@@ -98,12 +98,25 @@ impl AgentState {
 /// The agent engine (all agent logic, Tauri-free).
 pub struct Agent {
     pub llm: LlmClient,
+    /// Runtime settings — the camera section gates the device tools and
+    /// `max_response_length` caps their payloads. The Tauri shell loads it
+    /// from the environment (parity: `get_settings()`); core tests build it
+    /// by hand, defaulting to a camera-less build — exactly what the app is
+    /// when `INSTAR_DEVICE_URL` is unset, and the state the camera tools
+    /// must report instead of crashing.
+    pub settings: config::Settings,
 }
 
 impl Agent {
     #[must_use]
     pub fn new(llm: LlmClient) -> Self {
-        Self { llm }
+        Self::with_settings(llm, config::Settings::default())
+    }
+
+    /// Explicit settings — camera tests point `device.base_url` at wiremock.
+    #[must_use]
+    pub fn with_settings(llm: LlmClient, settings: config::Settings) -> Self {
+        Self { llm, settings }
     }
 
     /// Entry point for one `stream_query(query)` turn: yields the full event
@@ -237,7 +250,7 @@ impl Agent {
         messages.extend(state.messages.iter().cloned());
         // Per-invocation tool binding (§4.3): the search tool carries the
         // evaluator's endpoints; the schemas shown to the model never do.
-        let tools = vec![SearchTool::schema(), ScrapeTool::schema()];
+        let tools = vec![SearchTool::schema(), ScrapeTool::schema(), investigate_device_schema()];
 
         let mut stream = self
             .llm
@@ -355,9 +368,114 @@ impl Agent {
                 Some(url) => ScrapeTool::invoke(url).await,
                 None => format!("{TOOL_CALL_FAILED_PREFIX}missing 'url' argument"),
             },
+            "investigate_device" => match arguments.get("command_id").and_then(Value::as_str) {
+                Some(command_id) => self.investigate_device(command_id).await,
+                None => format!("{TOOL_CALL_FAILED_PREFIX}missing 'command_id' argument"),
+            },
             other => format!("{TOOL_NOT_FOUND_PREFIX}{other}"),
         }
     }
+
+    /// `investigate_device` (parity: `agent.py::investigate_device`) — read
+    /// ONE camera setting. The only traffic is a single GET
+    /// (`camera::current_state`); no tool has a write path, so the model
+    /// physically cannot change a setting (writes happen in the approval
+    /// actor, Step 4, gated by the user).
+    ///
+    /// Exact parity (Python source order, payloads, strings):
+    /// unknown id        → `{"ok": false, "error": "Unknown command id. Available: …"}`
+    /// camera unconfigured → `{"ok": false, "error": <NO_CAMERA_MESSAGE>}`
+    /// read failed       → `{"ok": false, "command_id": …, "error": <str(exc)>}`
+    /// success           → `{"ok": true, "command_id": …}` + `key_field` +
+    ///                     `groups` (group scope) or `fields` (flat), char-
+    ///                     sliced to `max_response_length` like
+    ///                     `json.dumps(payload)[:n]`.
+    pub async fn investigate_device(&self, command_id: &str) -> String {
+        // Unknown id is checked FIRST — like the Python tool — so an
+        // unconfigured camera still learns which ids exist.
+        let Some(command) = crate::core::commands::by_id(command_id) else {
+            let known = crate::core::commands::all()
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+                .join(", ");
+            return tool_payload(&json!({"ok": false, "error": format!("Unknown command id. Available: {known}")}));
+        };
+        if self
+            .settings
+            .device
+            .as_ref()
+            .is_none_or(|device| !device.configured())
+        {
+            return tool_payload(&json!({"ok": false, "error": config::NO_CAMERA_MESSAGE}));
+        }
+
+        let state = match crate::core::camera::current_state(&self.settings, command_id).await {
+            Ok(state) => state,
+            Err(error) => {
+                return tool_payload(&json!({"ok": false, "command_id": command_id, "error": error}))
+            }
+        };
+
+        let mut payload = json!({"ok": true, "command_id": command_id});
+        if command.scope == crate::core::commands::Scope::Group {
+            payload["key_field"] = Value::String(command.key_field.clone().unwrap_or_default());
+            // Parity: `[{"key": k, **fields} for k, fields in sorted(
+            // groups.items(), key=lambda kv: (kv[0].isdigit(), int(...)…, kv[0]))]`
+            // — non-numeric keys first (alphabetical), then numeric keys in
+            // ascending integer order, so an area "2" sorts before "10" —
+            // which a plain lexicographic sort would get backwards.
+            let groups = state.get("groups").and_then(Value::as_object).cloned().unwrap_or_default();
+            let mut keys = groups.keys().cloned().collect::<Vec<_>>();
+            keys.sort_by(|a, b| group_key_order(a, b));
+            let entries = keys
+                .iter()
+                .map(|key| {
+                    let mut entry = serde_json::Map::new();
+                    entry.insert("key".to_owned(), Value::String(key.clone()));
+                    if let Some(Value::Object(fields)) = groups.get(key.as_str()) {
+                        for (field, value) in fields {
+                            entry.insert(field.clone(), value.clone());
+                        }
+                    }
+                    Value::Object(entry)
+                })
+                .collect();
+            payload["groups"] = Value::Array(entries);
+        } else {
+            payload["fields"] = state.get("fields").cloned().unwrap_or_else(|| Value::Object(serde_json::Map::new()));
+        }
+
+        // Parity: `json.dumps(payload, ensure_ascii=False)[: settings.max_response_length]`
+        // — a *character* slice of the serialized payload (not bytes).
+        let serialized = serde_json::to_string(&payload).expect("built-in JSON values serialize");
+        serialized.chars().take(self.settings.max_response_length).collect()
+    }
+}
+
+/// One tool result as the model sees it (the Python tools hand back strings).
+fn tool_payload(payload: &Value) -> String {
+    serde_json::to_string(payload).expect("built-in JSON values serialize")
+}
+
+/// `sorted(groups.items(), key=…)` ordering, see `investigate_device`.
+fn group_key_order(a: &str, b: &str) -> std::cmp::Ordering {
+    let (a_digit, b_digit) = (is_group_digit(a), is_group_digit(b));
+    a_digit
+        .cmp(&b_digit)
+        .then_with(|| if a_digit && b_digit {
+            a.parse::<u64>().unwrap_or(u64::MAX).cmp(&b.parse::<u64>().unwrap_or(u64::MAX))
+        } else {
+            a.cmp(b)
+        })
+}
+
+/// Python's `str.isdigit()` for the registry's group keys — all-ASCII-digits
+/// and non-empty (empty string is "not numeric" in both languages).
+fn is_group_digit(key: &str) -> bool {
+    !key.is_empty() && key.chars().all(|c| c.is_ascii_digit())
 }
 
 /// One partially-assembled streamed tool call, keyed by the delta `index`.
@@ -391,6 +509,34 @@ fn evaluator_tool_schema() -> Value {
                     }
                 },
                 "required": ["language"]
+            }
+        }
+    })
+}
+
+/// `investigate_device` tool schema — the argument surface the model may
+/// see is `command_id` only; the device URL and credentials never leak into
+/// a tool argument (same rule as the search tool's endpoints, §4.3).
+#[must_use]
+pub fn investigate_device_schema() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": "investigate_device",
+            "description": "Read the current value of one camera setting (read-only, safe). \
+                command_id must be one of the command ids listed in the system prompt. \
+                Group-scoped commands (mdattr, coverattr, sdaction, ftpaction, scheduleex) \
+                are returned per group; flat commands return their fields. \
+                This tool can never change a setting.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command_id": {
+                        "type": "string",
+                        "description": "The camera command to read, e.g. 'odattr' or 'mdattr'."
+                    }
+                },
+                "required": ["command_id"]
             }
         }
     })
@@ -440,7 +586,7 @@ fn emit<S: EventSink>(sink: &mut S, event: AgentEvent) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::config::{WIKI_API_DE, WIKI_API_EN, WIKI_BASE_DE, WIKI_BASE_EN};
+    use crate::core::config::{Device, Settings, WIKI_API_DE, WIKI_API_EN, WIKI_BASE_DE, WIKI_BASE_EN};
     use crate::core::tools::SCRAPE_REFUSAL;
     use crate::core::AgentEvent as Ev;
     use serde_json::json;
@@ -766,11 +912,12 @@ mod tests {
         assert!(system_prompt.contains("Always answer in German."));
         assert!(body["messages"][1]["content"].as_str().unwrap().ends_with("Wie richte ich MQTT ein?"));
 
-        // Both tools exposed, model-visible args limited to query+limit / url —
-        // no wiki endpoints leaked into the schema (§4.3).
+        // All three tools exposed; model-visible args limited to
+        // query+limit / url / command_id — no wiki endpoints, and (Step 2)
+        // no device URL or credentials leaked into the schema (§4.3).
         let tools = body["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
-        assert_eq!(names, vec!["search_instar_wiki", "scrape_wiki_page"]);
+        assert_eq!(names, vec!["search_instar_wiki", "scrape_wiki_page", "investigate_device"]);
         let wire = serde_json::to_string(body).unwrap();
         assert!(!wire.contains("search.instar.wiki"));
 
@@ -1084,5 +1231,195 @@ mod tests {
             .run_stream(AgentState::new("hi"), &mut sink)
             .await
             .expect("no panic on a dead sink");
+    }
+
+    // -- investigate_device (Phase 8, Step 2) -------------------------------------
+
+    /// Wiremock-bound camera settings (the `no_camera_settings()` twin is a
+    /// one-field flip below).
+    fn camera_settings(base_url: &str) -> Settings {
+        let mut settings = Settings::testing();
+        settings.device = Some(Device {
+            base_url: base_url.to_owned(),
+            username: "admin".into(),
+            password: "secret".into(),
+            timeout: 5.0,
+        });
+        settings
+    }
+
+    fn no_camera_settings() -> Settings {
+        let mut settings = Settings::testing();
+        settings.device = None;
+        settings
+    }
+
+    /// The camera's wire format, one field per line (same body as
+    /// `camera.rs`'s `odattr_body` helper).
+    fn odattr_body(enable: &str) -> String {
+        format!("cmd=\"getodattr\";\nenable=\"{enable}\";\nresponse=\"200\";\n")
+    }
+
+    /// Parity: `tests/test_codebase.py::test_investigate_device_reports_missing_camera`
+    /// — a camera-less app gets one structured, readable error, never a crash,
+    /// and the message tells the user exactly which key fixes it.
+    #[tokio::test]
+    async fn investigate_unconfigured_camera_returns_structured_error_not_crash() {
+        let agent = Agent::with_settings(LlmClient::default(), no_camera_settings());
+
+        let raw = agent.investigate_device("odattr").await;
+        let payload: Value = serde_json::from_str(&raw).expect("tool results are JSON strings");
+        assert_eq!(payload["ok"], json!(false));
+        let error = payload["error"].as_str().expect("error is a string");
+        assert!(error.contains("No camera is configured"), "error: {error}");
+        assert!(error.contains("INSTAR_DEVICE_URL"), "error: {error}");
+    }
+
+    /// The unknown-id branch lists the known ids verbatim — checked BEFORE
+    /// the device state (same order as the Python tool), so even a
+    /// camera-less build learns which commands exist.
+    #[tokio::test]
+    async fn investigate_unknown_id_reports_the_error_and_lists_known_ids() {
+        let agent = Agent::with_settings(LlmClient::default(), no_camera_settings());
+
+        let raw = agent.investigate_device("noseattr").await;
+        let payload: Value = serde_json::from_str(&raw).expect("tool results are JSON strings");
+        assert_eq!(payload["ok"], json!(false));
+
+        let known = crate::core::commands::all()
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+            .join(", ");
+        assert_eq!(payload["error"].as_str().unwrap(), format!("Unknown command id. Available: {known}"));
+        assert_eq!(known.split(", ").count(), 20, "the registry holds the 20 commands");
+    }
+
+    /// Flat success shape: `{"ok": true, "command_id": …, "fields": {…}}` —
+    /// the protocol noise (`cmd`, `response`) is already stripped upstream
+    /// by the parser (pinned in `camera.rs`), the tool passes it through.
+    #[tokio::test]
+    async fn investigate_flat_command_returns_ok_and_fields() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/param.cgi"))
+            .and(wiremock::matchers::query_param("cmd", "getodattr"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(odattr_body("1")))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let agent = Agent::with_settings(LlmClient::default(), camera_settings(&server.uri()));
+        let raw = agent.investigate_device("odattr").await;
+        let payload: Value = serde_json::from_str(&raw).expect("tool results are JSON strings");
+        assert_eq!(payload, json!({"ok": true, "command_id": "odattr", "fields": {"enable": "1"}}));
+    }
+
+    /// Group success shape: `key_field` + per-group entries `{"key": …, …fields}`,
+    /// ordered like Python's `sorted()` — non-numeric keys first, numeric
+    /// keys as ascending integers, so area "2" comes BEFORE "10".
+    #[tokio::test]
+    async fn investigate_group_command_sorts_numeric_area_keys_like_python() {
+        let server = MockServer::start().await;
+        let body = [
+            "cmd=\"getmdattr\";",
+            "enable[2]=\"1\";",
+            "enable[10]=\"1\";",
+            "enable[1]=\"0\";",
+            "response=\"200\";",
+        ]
+        .join("\n")
+        + "\n";
+        Mock::given(method("GET"))
+            .and(path("/param.cgi"))
+            .and(wiremock::matchers::query_param("cmd", "getmdattr"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let agent = Agent::with_settings(LlmClient::default(), camera_settings(&server.uri()));
+        let raw = agent.investigate_device("mdattr").await;
+        let payload: Value = serde_json::from_str(&raw).expect("tool results are JSON strings");
+
+        assert_eq!(payload["ok"], json!(true));
+        assert_eq!(payload["command_id"], json!("mdattr"));
+        assert_eq!(payload["key_field"], json!("area"));
+        let order: Vec<&str> = payload["groups"]
+            .as_array()
+            .expect("group scope returns a groups list")
+            .iter()
+            .map(|g| g["key"].as_str().expect("each entry carries its key"))
+            .collect();
+        assert_eq!(order, vec!["1", "2", "10"]);
+        // `{"key": k, **fields}` — the key leads each entry (parity).
+        assert_eq!(payload["groups"][0], json!({"key": "1", "enable": "0"}));
+        assert_eq!(payload["groups"][2], json!({"key": "10", "enable": "1"}));
+    }
+
+    /// A device-side failure is a structured tool error, not a crash and not
+    /// a loop-ender — the exact `{"ok": false, "command_id": …, "error": …}`
+    /// shape the model is trained on.
+    #[tokio::test]
+    async fn investigate_camera_failure_returns_structured_error() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/param.cgi"))
+            .respond_with(ResponseTemplate::new(500).set_body_string("boom"))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let agent = Agent::with_settings(LlmClient::default(), camera_settings(&server.uri()));
+        let raw = agent.investigate_device("odattr").await;
+        let payload: Value = serde_json::from_str(&raw).expect("tool results are JSON strings");
+        assert_eq!(payload, json!({"ok": false, "command_id": "odattr", "error": "Device returned HTTP 500"}));
+    }
+
+    /// End-to-end wiring of the step: the schema is offered alongside the
+    /// wiki tools, the dispatch branch executes against a live (mock) camera,
+    /// the result lands back in the model's context, and the loop completes.
+    #[tokio::test]
+    async fn run_loop_executes_investigate_device_from_the_model_call() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/param.cgi"))
+            .and(wiremock::matchers::query_param("cmd", "getodattr"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(odattr_body("1")))
+            .expect(1)
+            .mount(&server)
+            .await;
+        mock_tool_decision(&server, "investigate_device", "call_inv", &[r#"{"command_id": "odattr"}"#])
+            .await;
+        mock_text_answer(&server, &["Object detection is currently enabled."]).await;
+
+        let agent = Agent::with_settings(client_for(&server), camera_settings(&server.uri()));
+        let mut state = AgentState::new("Is object detection switched on?");
+        let mut sink = VecSink::default();
+        let full = agent.run_loop(&mut state, &mut sink).await.expect("loop finished");
+        assert_eq!(full, "Object detection is currently enabled.");
+
+        // The tool result the model sees — structured, not a crash.
+        let tool_message = state.messages.iter().find(|m| m.role == Role::Tool).expect("a tool message exists");
+        let content: Value = serde_json::from_str(tool_message.text()).expect("JSON tool result");
+        assert_eq!(content, json!({"ok": true, "command_id": "odattr", "fields": {"enable": "1"}}));
+
+        // The schema was offered to the model together with the wiki tools.
+        let body = &post_bodies(&server, true).await[0];
+        let names: Vec<String> = body["tools"]
+            .as_array()
+            .expect("agent steps carry the tool list")
+            .iter()
+            .map(|t| t["function"]["name"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(names, vec!["search_instar_wiki", "scrape_wiki_page", "investigate_device"]);
+
+        // The system prompt steers the model into the camera rules + registry.
+        let system_prompt = body["messages"][0]["content"].as_str().unwrap();
+        assert!(system_prompt.contains("CAMERA SETTINGS"));
+        assert!(system_prompt.contains("getodattr"), "the command reference is in the prompt");
+        assert!(system_prompt.contains("Never bypass approval"), "the write-gate rule travels with the tool");
     }
 }

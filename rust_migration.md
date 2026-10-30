@@ -438,18 +438,67 @@ Known state: `execute_plan` / `validate_changes` are unit-tested but
 **unreachable from the running app** — the LLM has no camera tools yet.
 Deliberate: that wiring is Steps 2–5.
 
-#### Step 2 — Read-only `investigate_device` tool ⬜
+#### Step 2 — Read-only `investigate_device` tool ✅ DONE 2026-10-30
 
-`core/agent.rs` gains the first camera tool branch —
-`investigate_device(command_id)` (GET only, via `read_command` from
-`core/camera.rs`). Exact model-visible strings: `NO_CAMERA_MESSAGE` when the
-device section is unconfigured; unknown id →
-`"Unknown command id. Available: …"` listing the valid ids (verbatim from
-Python). Tool schema exposes `command_id` only. Mirror the two agent-tool
-tests from `tests/test_camera.py` (missing camera; unknown id).
+- `Agent` gains `pub settings: config::Settings` + a `with_settings(llm,
+  settings)` builder; `Agent::new(llm)` is source-compatible (camera-less
+  `Settings::default()`). The Tauri `stream_ask` loads `Settings::load()`
+  **per call** (before the slot is claimed — a broken `.env` fails with a new
+  `AgentError::Config` carrying Python's verbatim `get_settings()` message,
+  never shows up as "busy") and builds the agent via `with_settings`.
+- `investigate_device(command_id)` in `core/agent.rs` — the exact Python
+  order: unknown id **first** (listing the 20 sorted ids), then unconfigured
+  camera (`NO_CAMERA_MESSAGE`), then `camera::current_state` read. Group
+  entries are `{"key": k, **fields}` with Python's `sorted()` key order
+  (non-numeric keys first alphabetical, then digits as **ascending
+  integers** — an area "2" sorts before "10", which a lexicographic sort
+  gets backwards — pinned by a dedicated test). Success payload is
+  **char-sliced** to `settings.max_response_length` (parity with
+  `json.dumps(payload, ensure_ascii=False)[:n]`).
+- `run_tool` dispatch branch added; missing `command_id` argument →
+  `"Tool call failed: missing 'command_id' argument"`.
+  `investigate_device_schema()` exposes `command_id` only — the device URL
+  and credentials never leak into a model-visible tool argument (§4.3, same
+  rule as the search endpoints).
+- The tool list is now 3 (`search_instar_wiki`, `scrape_wiki_page`,
+  `investigate_device`); the one existing test that pinned the old two-name
+  list is updated to pin three.
+- **System prompt is now byte-exact with Python's `_system_prompt` up to
+  the Phase-9 codebase segment.** The Rust `system_prompt` was reworked to
+  `BASE + " Always answer in {language}.\n" + CAMERA_SYSTEM_RULES + "\n" +
+  command_reference()`. Two bugs found and fixed here:
+  1. `BASE_SYSTEM_PROMPT` was missing the phrase *"and helps configure the
+     user's own INSTAR camera"* that Python added in the same wave as the
+     camera rules (a word-drop from the Phase-5 base-prompt port, before the
+     camera feature existed). Verified byte-exact after fixing.
+  2. `CAMERA_SYSTEM_RULES` is a **verbatim** port (rules 1–8 plus the
+     `ALLOWED COMMANDS` header) — it is part of the model contract, rules
+     5–7 being the write-gate in prose.
+  The `CODEBASE_RULES` segment (Python's tail) is deliberately **not** in
+  the Rust prompt yet — it names tools the engine does not dispatch. Adding
+  it before Phase-9 Step 2 would point the model at a tool the loop can't
+  call; it arrives together with its tools.
+- Three **golden-string tests** pin the prose against the Python source so
+  this class of regression can never go quiet again:
+  - `base_system_prompt_is_verbatim_python`
+  - `camera_system_rules_are_verbatim_python`
+  - `system_prompt_orders_base_language_rules_and_registry` (assembly order,
+    the DE-vs-EN "only the language line differs" guarantee, and that the
+    command reference closes the prompt). The registry (command lines) is
+    already pinned line-by-line in `commands.rs`.
 
-*Exit criteria:* branch + schema + tests green → plan + report updated →
-commit.
+*Exit criteria (met 2026-10-30):* the branch + schema + 6 new tool tests
+green; the EN shared prompt segment (up to the codebase rules) is
+**byte-exact** with Python's `_system_prompt` and DE differs only in the
+language line (verified end-to-end, 8019-char shared segment); `cargo test`
+**89/89** (86 prior + 3 golden/structural); `npm test` **5/5**;
+`npm run build` clean; Python parity trio `test_camera.py` /
+`test_codebase.py` / `test_evaluator.py` **93 passed / 1 skipped**. Golden
+pins committed; the throwaway `examples/prompt_dump.rs` parity probe deleted.
+
+Known state: `investigate_device` is callable from the model and reads; it
+has **no write path**, so it physically cannot mutate the camera. The
+propose/approval/actor path is Steps 3–5.
 
 #### Step 3 — `propose_device_changes` + approval pause ⬜
 
