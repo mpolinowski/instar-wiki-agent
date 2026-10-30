@@ -38,6 +38,13 @@ scraper = "0.27"
 # (same version scraper 0.27 itself depends on).
 ego-tree = "0.11"
 thiserror = "2"
+# --- Phase 8/9 additions ------------------------------------------------------
+# uuid: plan_id = `uuid.uuid4().hex[:12]` in `propose_device_changes`
+uuid = { version = "1", features = ["v4"] }
+# regex: camera command `!r` required-param patterns + param validation
+regex = "1"
+# dotenvy: load `.env` at startup (parity with Python app behavior)
+dotenvy = "0.15"
 
 [dev-dependencies]
 wiremock = "0.6"

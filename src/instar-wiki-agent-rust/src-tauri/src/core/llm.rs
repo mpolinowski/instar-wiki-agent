@@ -11,7 +11,7 @@ use futures_util::Stream;
 use futures_util::StreamExt;
 use thiserror::Error;
 
-use crate::core::config::{API_KEY, BASE_URL, MODEL, TEMPERATURE, TOP_P};
+use crate::core::config::{API_KEY, BASE_URL, EVALUATOR_TEMPERATURE, MODEL, TEMPERATURE, TOP_P};
 use crate::core::messages::Message;
 
 /// Transport-level failure of an LLM call (surfaced as an `error` event).
@@ -24,6 +24,12 @@ pub enum LlmError {
     /// The server answered but the body is not what we can consume.
     #[error("LLM API error: HTTP {status}: {body}")]
     Api { status: u16, body: String },
+
+    /// The evaluator exhausted its attempt budget (parity: the Python
+    /// `evaluator_node` raises a `RuntimeError` with this exact message so the
+    /// user gets something they can act on).
+    #[error("{0}")]
+    Exhausted(String),
 }
 
 /// One streamed `choices[0].delta` (the JSON object of an SSE `data:` line).
@@ -140,7 +146,7 @@ impl LlmClient {
         tool_choice: Option<&str>,
     ) -> Result<CompleteResult, LlmError> {
         let tools_ref: Option<&[serde_json::Value]> = tools.as_deref();
-        let body = RequestBody { model: &self.model, messages, temperature: TEMPERATURE, top_p: TOP_P, tools: tools_ref, tool_choice, stream: false };
+        let body = RequestBody { model: &self.model, messages, temperature: EVALUATOR_TEMPERATURE, top_p: TOP_P, tools: tools_ref, tool_choice, stream: false };
         let resp = self
             .http
             .post(self.url())
@@ -161,7 +167,18 @@ impl LlmClient {
         let message = parsed
             .pointer("/choices/0/message")
             .ok_or_else(|| LlmError::Api { status: 200, body: "missing choices[0].message".into() })?;
-        let content = message.get("content").and_then(|c| c.as_str()).map(String::from);
+        // Ollama sometimes returns content as a list of typed parts — join
+        // the `text` fields (parity: `_content_to_text` in agent.py).
+        let content = match message.get("content") {
+            Some(serde_json::Value::String(s)) => Some(s.clone()),
+            Some(serde_json::Value::Array(parts)) => Some(
+                parts
+                    .iter()
+                    .filter_map(|p| p.get("text").and_then(|t| t.as_str()).map(str::to_string))
+                    .collect(),
+            ),
+            _ => None,
+        };
         let tool_calls = message
             .get("tool_calls")
             .and_then(|t| t.as_array())
@@ -319,7 +336,7 @@ mod tests {
             .and(body_json(json!({
                 "model": "qwen3.8:latest",
                 "messages": [{"role": "user", "content": "hi"}],
-                "temperature": 0.6,
+                "temperature": 0.0,
                 "top_p": 0.95,
                 "stream": false
             })))
@@ -343,7 +360,7 @@ mod tests {
             .and(body_json(json!({
                 "model": "qwen3.8:latest",
                 "messages": [{"role": "user", "content": "Wie richte ich MQTT ein?"}],
-                "temperature": 0.6,
+                "temperature": 0.0,
                 "top_p": 0.95,
                 "tools": [json!({"type": "function", "function": {
                     "name": "set_language",

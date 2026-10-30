@@ -148,14 +148,15 @@ impl Agent {
     /// live check verified against local Ollama) instead of the Python
     /// `with_structured_output` wrapper — same mechanism underneath.
     ///
-    /// Failure modes:
-    /// * transport/API error → returned as `Err` **immediately** (parity: the
-    ///   Python chain propagates the exception → `("error", …)`);
-    /// * the model returns no usable tool call (known non-determinism of
-    ///   `qwen3.8:latest`) → retried up to `EVALUATOR_MAX_ATTEMPTS` times,
-    ///   then the English endpoints (the Python `else` branch) — a documented
-    ///   deviation: Python crashes with an `AttributeError` here (Phase 0
-    ///   report issue 1).
+    /// Each attempt accepts BOTH answer shapes (parity: `evaluator_node` +
+    /// `_language_from_text`): a tool call validated against the schema, or a
+    /// parseable 'de'/'en' in the reply text — with the current qwen build the
+    /// model answers as plain text instead of calling the tool, so the text
+    /// fallback is the common case at `EVALUATOR_TEMPERATURE` (0.0).
+    ///
+    /// After `EVALUATOR_MAX_ATTEMPTS` without a usable decision, the exact
+    /// Python `RuntimeError` message is returned (surfaced as an `error`
+    /// event) — the user must be able to act on it.
     pub async fn run_evaluator(&self, query: &str) -> Result<Evaluation, LlmError> {
         let tools = vec![evaluator_tool_schema()];
         let messages = vec![Message::system(config::EVALUATOR_SYSTEM_PROMPT), Message::user(query)];
@@ -164,17 +165,21 @@ impl Agent {
         for _ in 0..EVALUATOR_MAX_ATTEMPTS {
             match self.llm.complete(&messages, Some(tools.clone()), Some("required")).await {
                 Ok(result) => {
-                    for call in &result.tool_calls {
-                        if call.name != "set_language" {
-                            continue;
-                        }
-                        let Ok(args) = serde_json::from_str::<Value>(&call.arguments) else {
-                            continue;
-                        };
-                        if let Some(german) = parse_language_decision(&args) {
-                            let (wiki_base, wiki_api) = config::endpoints_for_german(german);
-                            return Ok(Evaluation { german, wiki_base, wiki_api });
-                        }
+                    // Tool calls first (parity: `_evaluation_from_tool_calls`
+                    // tries every call), then the text of the reply.
+                    let german = result
+                        .tool_calls
+                        .iter()
+                        .find_map(|call| {
+                            (call.name == "set_language")
+                                .then(|| serde_json::from_str::<Value>(&call.arguments).ok())
+                                .flatten()
+                                .and_then(|args| parse_language_decision(&args))
+                        })
+                        .or_else(|| result.content.as_deref().and_then(language_from_text));
+                    if let Some(german) = german {
+                        let (wiki_base, wiki_api) = config::endpoints_for_german(german);
+                        return Ok(Evaluation { german, wiki_base, wiki_api });
                     }
                     // No usable decision on this attempt — re-ask.
                 }
@@ -188,8 +193,9 @@ impl Agent {
         if let Some(e) = transport_err {
             return Err(e);
         }
-        let (wiki_base, wiki_api) = config::endpoints_for_german(false);
-        Ok(Evaluation { german: false, wiki_base, wiki_api })
+        Err(LlmError::Exhausted(
+            "The language-evaluation step did not return a usable result after 3 attempts (no tool call and no parseable 'de'/'en' text). Check the LLM endpoint and model.".into(),
+        ))
     }
 
     /// The ReAct loop — `agent_node` + `tool_node` + `route_after_agent`.
@@ -405,6 +411,25 @@ fn parse_language_decision(args: &Value) -> Option<bool> {
     }
 }
 
+static TEXT_TOKEN_SPLIT: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+
+/// `_language_from_text` — the text fallback for the evaluator. The local
+/// model sometimes answers the language question in text instead of via the
+/// required tool call (with the current qwen build, reliably, when a system
+/// prompt is present). Only standalone tokens count, so a long rambling
+/// answer that merely CONTAINS the substrings "de" or "en" cannot misfire.
+/// German is checked first (parity with the Python set-intersection order).
+fn language_from_text(content: &str) -> Option<bool> {
+    let re = TEXT_TOKEN_SPLIT
+        .get_or_init(|| regex::Regex::new(r"[^a-z]+").expect("static pattern"));
+    let lower = content.to_lowercase();
+    let tokens: Vec<&str> = re.split(&lower).collect();
+    if tokens.iter().any(|t| matches!(*t, "de" | "deutsch" | "german")) {
+        return Some(true);
+    }
+    tokens.iter().any(|t| matches!(*t, "en" | "english")).then_some(false)
+}
+
 /// Push an event, propagating sink failure. `Ok(false)` = the run should stop
 /// (the UI is gone); `Ok(true)` = keep going; `Err` on protocol misuse (not
 /// expected for our sinks).
@@ -469,13 +494,29 @@ mod tests {
             .await;
     }
 
-    /// Evaluator call with no tool call at all (the known model quirk).
-    async fn mock_evaluator_no_tool_call(server: &MockServer, times: u64) {
+    /// Evaluator call that answers in plain text instead of via the required
+    /// tool call (the reliable behavior of the current qwen build at
+    /// `EVALUATOR_TEMPERATURE`) — accepted by the text fallback.
+    async fn mock_evaluator_with_text(server: &MockServer, text: &str, times: u64) {
         Mock::given(method("POST"))
             .and(path("/v1/chat/completions"))
             .and(StreamFlag { stream: false })
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "choices": [{"message": {"role": "assistant", "content": "de"}}]
+                "choices": [{"message": {"role": "assistant", "content": text}}]
+            })))
+            .up_to_n_times(times)
+            .mount(server)
+            .await;
+    }
+
+    /// Evaluator call with no tool call and no parseable 'de'/'en' text
+    /// (unusable answer — retried).
+    async fn mock_evaluator_no_usable_answer(server: &MockServer, times: u64) {
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(StreamFlag { stream: false })
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "choices": [{"message": {"role": "assistant", "content": "I don't know"}}]
             })))
             .up_to_n_times(times)
             .mount(server)
@@ -594,9 +635,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn evaluator_retries_when_the_model_omits_the_tool_call() {
+    async fn evaluator_retries_when_the_answer_is_unusable() {
         let server = MockServer::start().await;
-        mock_evaluator_no_tool_call(&server, 1).await;
+        mock_evaluator_no_usable_answer(&server, 1).await;
         mock_evaluator("de", &server, 1).await;
 
         let agent = Agent::new(client_for(&server));
@@ -607,20 +648,44 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn evaluator_falls_back_to_english_after_exhausting_attempts() {
+    async fn evaluator_accepts_the_plaintext_fallback_for_german() {
         let server = MockServer::start().await;
-        mock_evaluator_no_tool_call(&server, EVALUATOR_MAX_ATTEMPTS as u64).await;
+        mock_evaluator_with_text(&server, "de", 1).await;
 
         let agent = Agent::new(client_for(&server));
-        let ev = agent
-            .run_evaluator("whatever")
-            .await
-            .expect("fallback, not an error");
-        assert!(
-            !ev.german,
-            "fallback must be the Python 'else' branch (English endpoints)"
+        let ev = agent.run_evaluator("Wie richte ich den MQTT-Broker ein?").await.expect("decision");
+        assert_eq!(
+            ev,
+            Evaluation { german: true, wiki_base: WIKI_BASE_DE.to_owned(), wiki_api: WIKI_API_DE.to_owned() }
         );
-        assert_eq!(ev.wiki_base, WIKI_BASE_EN);
+        // Decoded on the first attempt — no retry spend.
+        assert_eq!(post_bodies(&server, false).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn evaluator_accepts_the_plaintext_fallback_for_english() {
+        let server = MockServer::start().await;
+        mock_evaluator_with_text(&server, "en", 1).await;
+
+        let agent = Agent::new(client_for(&server));
+        let ev = agent.run_evaluator("How do I set up the MQTT broker?").await.expect("decision");
+        assert_eq!(
+            ev,
+            Evaluation { german: false, wiki_base: WIKI_BASE_EN.to_owned(), wiki_api: WIKI_API_EN.to_owned() }
+        );
+    }
+
+    #[tokio::test]
+    async fn evaluator_errors_with_the_python_message_after_exhausting_attempts() {
+        let server = MockServer::start().await;
+        mock_evaluator_no_usable_answer(&server, EVALUATOR_MAX_ATTEMPTS as u64).await;
+
+        let agent = Agent::new(client_for(&server));
+        let err = agent.run_evaluator("whatever").await.expect_err("must fail");
+        assert_eq!(
+            err.to_string(),
+            "The language-evaluation step did not return a usable result after 3 attempts (no tool call and no parseable 'de'/'en' text). Check the LLM endpoint and model."
+        );
         assert_eq!(post_bodies(&server, false).await.len(), EVALUATOR_MAX_ATTEMPTS as usize);
     }
 
@@ -651,6 +716,20 @@ mod tests {
         assert_eq!(parse_language_decision(&json!({"language": "English language"})), Some(false));
         assert_eq!(parse_language_decision(&json!({"language": "French language"})), None);
         assert_eq!(parse_language_decision(&json!({"nope": "de"})), None);
+    }
+
+    #[test]
+    fn language_from_text_counts_only_standalone_tokens() {
+        assert_eq!(language_from_text("de"), Some(true));
+        assert_eq!(language_from_text("Das ist Deutsch"), Some(true));
+        assert_eq!(language_from_text("It looks German"), Some(true));
+        assert_eq!(language_from_text("en"), Some(false));
+        assert_eq!(language_from_text("It is English"), Some(false));
+        // Substrings inside words must not misfire:
+        assert_eq!(language_from_text("when I asked Ende"), None);
+        assert_eq!(language_from_text("I see"), None);
+        // German wins when both appear (parity with the Python check order).
+        assert_eq!(language_from_text("de or en"), Some(true));
     }
 
     // -- run_stream / run_loop scenarios (plan Phase 3 step 12) -------------------

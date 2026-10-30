@@ -6,6 +6,8 @@
 //! shell of `#[tauri::command]` wrappers over [`agent::run_stream`].
 
 pub mod agent;
+pub mod camera;
+pub mod commands;
 pub mod config;
 pub mod events;
 pub mod llm;

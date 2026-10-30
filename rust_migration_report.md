@@ -701,3 +701,110 @@ against the same local model and the same production wiki.
   follow-up instead of a hand-rolled half-bundle.
 
 ---
+
+## Phase 8 — Camera settings & approval gate
+
+*Executed as discrete steps (protocol established 2026-10-30, after four
+full-phase attempts on the un-stepped plan all died at the context limit):
+work → all suites green → plan marks the step with its exit evidence → this
+report appends the step (issues + time) → commit. One step per context
+window; a half-finished step must be documented in the plan before the
+session ends, so the next session resumes from a file, not from memory.*
+
+### Step 1 — Core camera port: registry + device I/O + config ✅ DONE 2026-10-30
+
+- **Delivered**
+  - `core/commands.rs` (new, 1067 lines): the 20-command registry ported 1:1
+    from `commands.py::COMMANDS` — field kinds (toggle / int-range / choice /
+    hex / polygon / 96-slot schedule), `validate_key`, `validate_changes`
+    (incl. the bool-is-not-an-int, flat-carries-a-key and duplicate-key
+    rejections), `command_reference()`, `format_change_lines()`, the
+    frame-constant-derived bounds (`FRAME_WIDTH − 101` et al.). 13 unit
+    tests, incl. a 12-case mirror of the `tests/test_camera.py`
+    rejection-suite.
+  - `core/camera.rs` (new, 957 lines): `parse_flat` / `parse_group`
+    (line-based parsers, `cmd`/`response` noise ignored), `device_request`
+    (`.basic_auth`, per-request timeout, CGI-path validation
+    `^/param\.cgi$`, **empty-200-body → hard error**, non-2xx → hard error),
+    `current_state` / `read_command` (User-Agent
+    `Mozilla/5.0 (INSTAR-Intro/0.5)`, single-credential → no Authorization
+    header), `build_write` (merged full-field write, per-key for groups,
+    no partial writes), `execute_plan` (revalidate → read → one write per
+    change → read-back → per-key verification report; a failed write after
+    landed ones raises the "some writes may have already landed" warning).
+    21 unit tests.
+  - `core/config.rs`: `dotenvy` load → typed `Settings` (device — optional,
+    `NO_CAMERA_MESSAGE` verbatim from `config.py` — wiki, llm, codebase),
+    device-URL guard (path / query / embedded credentials rejected with the
+    Python messages and ordering), defaults `max_plan_age_seconds = 600`,
+    `max_response_length = 10000`. 11 unit tests, incl. unit-float parsing
+    matching Python.
+  - Evaluator parity hardening (same batch — the follow-up to Phase 0
+    issue 1): a `_language_from_text`-parity text fallback (standalone
+    tokens only, German matched first), a dedicated
+    `EVALUATOR_TEMPERATURE = 0.0` for the classification call,
+    `content`-as-array reply joining (parity `_content_to_text`), and —
+    after `EVALUATOR_MAX_ATTEMPTS` — the **exact Python `RuntimeError`
+    message** surfaced instead of the previously documented *silent
+    English fallback*.
+  - Deps added: `uuid v1` (`v4` → 12-hex plan ids, same as Python),
+    `regex 1`, `dotenvy 0.15`. `core/mod.rs` wires `camera` + `commands`.
+- **Green gate for the step (re-run 2026-10-30, not assumed):**
+  `cargo test --lib` 80 passed / 0 failed (camera 21 + commands 13 +
+  config 11 + agent/llm/tools/events remainder); `npm test` 5/5;
+  `npm run build` clean; Python parity reference
+  `pytest tests/test_camera.py tests/test_codebase.py
+  tests/test_evaluator.py` → 93 passed, 1 skipped
+  (`test_live_camera_read_only` — no camera reachable from this box).
+- **Issues hit & fixed**
+  1. **The registry count was wrong in two places, right in one.** The plan
+     said "22 commands"; the Rust test was *named*
+     `registry_contains_all_21_commands_in_python_order`; the truth — both
+     `commands.py::COMMANDS` and the Rust `build_registry` — is **20**.
+     The test body always asserted the correct 20 ids (it passed on 20);
+     only its *name* lied. Fixed: plan corrected to 20, test renamed to
+     `…_20_…`. *Lesson: inventory the spec from the code, not from the plan
+     text — the drift was in both documents, and neither the compiler nor
+     the tests could catch a mislabelled green test.*
+  2. **Four full-phase attempts ended at the context limit with the work
+     uncommitted.** The tree carried the camera-core port, the evaluator
+     hardening and three new dependencies as one dirty batch — any
+     rollback would have lost all of it, and no record of issues/time
+     existed for it. Disarmed this step: re-verified from scratch (gate
+     above), split the documentation, committed. The per-step protocol now
+     written into the plan is the remedy: a step never ends without a
+     commit.
+  3. **Local-model flake became normal behavior, not a rare quirk.** With
+     the current `qwen3.8` build the evaluator's "required" tool call
+     arrives as a plain-text `de`/`en` answer (and `content` can be a typed
+     array) *more often than not*. The old Rust port did 3 retries →
+     silent English fallback (a Phase-0 documented deviation). Now: text
+     fallback + zero-temperature + the Python exhaustion error — pinned by
+     wiremock (`evaluator_accepts_the_plaintext_fallback_for_{german,english}`,
+     `evaluator_retries_when_the_answer_is_unusable`,
+     `evaluator_errors_with_the_python_message_after_exhausting_attempts`).
+  4. **Deliberate dead code, flagged on purpose:** `execute_plan` /
+     `validate_changes` are unit-tested but unreachable from the running
+     app (no agent tool branches, no IPC) — the LLM still cannot touch the
+     camera. Steps 2–4 build that, and Step 4 makes `resolve_approval` the
+     **only** path into `execute_plan`.
+  5. **Scope note (not a defect):** `core/config.rs` carries both the
+     `Settings` port and the evaluator constants — two concerns in one
+     file, committed as one deliberate unit; flagged so a later reader
+     isn't surprised.
+- **Time taken**
+  - The code itself landed across the four pre-protocol attempts — no
+    reliable clock exists for those; guessing a number here would fake
+    data the report is supposed to prevent. Recorded instead: the gap was
+    ~4 sessions of partial work each, none committed.
+  - 2026-10-30 (this step, 11:15 → 13:00 HKT): full inventory of the
+    uncommitted work (two scoped subagent surveys — Rust state, Python
+    parity target), the plan restructure into steps (Phases 8 + 9), two
+    count-fixes, full gate re-run, this section, commit. ~1 h active
+    (subagent wall-time included).
+- **Difficulty read:** the port itself is broad but mechanical (registry ×
+  kinds × verbatim strings) — the compiler and 45 mirror tests carry most
+  of the load. The real cost this step was **spec drift**: plan, test name
+  and reference code disagreed on the count, and all three were plausibly
+  green. Cheap to find once you count from primary sources; expensive to
+  ship otherwise.

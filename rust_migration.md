@@ -370,176 +370,257 @@ Effort is a rough estimate for the *core* code (not polish).
     parity harness". Decide: keep Python tree (recommended) or archive it.
     *Exit criterion:* installable package + README.
 
- ### Phase 8 — Camera settings & approval gate (1–2 days)
- 27. `core/commands.rs`: port the command registry from
-     `src/instar_wiki_agent/commands.py` 1:1 — the 22 commands, their
-     field-spec kinds (toggle / int-range / choice / hex / polygon /
-     96-slot schedule), `validate_key`, `validate_changes` (including the
-     bool-is-not-an-int, flat-carries-a-key and duplicate-key rejections),
-     `command_reference()` and `format_change_lines()`. The registry is the
-     single source of truth for what may be written. Unit-test the exact
-     rejection-message suite from `tests/test_camera.py` (12 parametrized
-     rejections + happy paths) against the Rust ports.
- 28. `core/camera.rs`:
-     - `parse_flat` / `parse_group` — line-based parsers for `field="v";` and
-       `field[1]="v";` / `field['snap']="v";`, ignoring `cmd` / `response`
-       lines.
-     - `device_request` — `reqwest::Client` with `.basic_auth`, per-request
-       timeout, CGI-path validation (`^/param\.cgi$`), plus the
-       **empty-200-body guard** (unauthenticated cameras answer `200` with an
-       empty body → hard error, never parsed as "empty state").
-     - `current_state` / `read_command` — read-only GETs.
-     - `build_write` — merged full-field write: current state + overrides,
-       per-key for group commands (no partial writes).
-     - `execute_plan` — revalidate → read current state → one merged write per
-       change → read-back → per-key verification report
-       (`ok`, `results[]`, `verification[cmd/key].verified`).
- 29. Config via `dotenvy` (`dotenv_load` in `run()`) before building the
-     typed `Settings` — same env keys as Python
-     (`INSTAR_DEVICE_URL/USERNAME/PASSWORD`, `INSTAR_WIKI_BASE_EN/DE`,
-     `INSTAR_SEARCH_EN/DE`, `LLM_MODEL/LLM_BASE_URL[, LLM_API_KEY]`), same
-     validation rules, same default (`max_plan_age_seconds = 600`). At config
-     time: reject path/queries/credentials embedded in the device base URL.
-     The device section is **optional**: a missing `INSTAR_DEVICE_URL`
-     produces an unconfigured device — never a config error — and the app
-     starts camera-less. Ship a `.env.example`; the app must fail with a
-     readable error listing the missing keys (wiki + LLM only).
- 30. `core/agent.rs`: the loop gains two **read-only** tool branches —
-     `investigate_device` (GET only) and `propose_device_changes`
-     (parse → `validate_changes` → build `{plan_id, changes, created_at}`;
-     **never writes**). When a valid plan is produced the loop **pauses**:
-     the per-thread in-memory state stores the pending plan and the run
-     terminates with a new typed event
-     `AgentEvent::Approval { plan_id, changes, expires_in_seconds }`
-     (add to `events.rs`; it is terminal for the turn, exactly like `done`).
- 31. `commands.rs` (Tauri IPC): `resolve_approval(thread_id, decision,
-     plan_id)` — resumes the parked run. Server-side checks, identical to the
-     Python approval node: decision must be `approve`/`reject`;
-     `plan_id` must match the parked plan exactly; the plan must be unexpired
-     (600 s). **Only this entry point reaches `execute_plan`** — the write
-     path is unreachable from the LLM. Rejected / expired / wrong-id
-     decisions produce a structured failure, fed back into the agent as a
-     ground-truth message, and the loop continues to a final answer.
- 32. `ApprovalPanel` React component: plan rows (`format_change_lines`),
-     "nothing written yet" hint, expiry caption, Approve / Reject buttons
-     (disabled while a resume is in flight); EN/DE strings copied verbatim
-     from `main.py`. Rendered when the `Approval` event arrives AND on
-     re-render while the thread still holds a pending plan (equivalent of
-     the Streamlit panel surviving reloads). Composer stays disabled until
-     the decision is made.
- 33. Tests (wiremock fake camera + scripted LLM, mirroring
-     `tests/test_camera.py::test_graph_*`):
-     - **zero** `set*` requests hit the mock before a decision;
-     - exactly **one** merged full-field write after approve (exact param
-       set asserted, e.g. `cmd=setmdattr, area=1, enable=1, rect=1, s=80, …`);
-     - read-back present and `verified: true`;
-     - reject / wrong `plan_id` / expired plan → zero writes + structured
-       failure surfaced in the final message;
-     - flat command (`odattr`) flow through the same gate, key omitted in
-       the write;
-     - empty-200-body → hard error; bad CGI path → config-time rejection.
- 34. Live check against the real camera (same as the Python app):
-     investigate → propose → panel → approve → verified report; then reject a
-     fresh plan → camera state unchanged (read before/after).
- 35. **Optional camera** (parity with the Python change, 2026-10-24): with
-     `device = None` in config, both camera tools must answer with a single
-     structured, non-crashing error — `{"ok": false, "error": "No camera is
-     configured. Set INSTAR_DEVICE_URL …"}` — and the approval flow must be
-     unreachable (no proposal can ever be built). `execute_plan` gets the
-     same guard as a last line of defence (an approved plan executed against
-     an unconfigured camera reports a clean failure, written nothing).
-     Tests: both tools with `device = None` return the message; an
-     unconfigured camera never emits a request to the wiremock.
-     *Exit criterion:* wiremock suite green with the zero-writes-before /
-     single-write-after invariants, plus one live approve and one live
-     reject with the camera verified unchanged.
+### Phase 8 — Camera settings & approval gate
 
- ### Phase 9 — Codebase RAG tools (object-detection source search) (1–2 days)
- Python first, per parity policy (2026-10-24). Two read-only tools, same
- two-stage pattern as wiki search → scrape:
+> **Execution protocol (2026-10-30):** the phase runs as discrete, individually
+> committed steps. Each step closes only when, in order: all suites green →
+> this file marks the step ✅ with its exit evidence →
+> `rust_migration_report.md` appends the step (issues + time taken) → commit.
+> One step per context window; whatever is half-finished is documented here,
+> so the next session resumes from a file, not from memory.
 
-   - `search_codebase(query, limit)` — stage 1: vector similarity search
-     over the chunked, human-annotated object-detection source
-     (`assets/object-detection`, ~620 chunks). Returns `{source,
-     chunk_index, start_index, snippet}` per hit, plus `ok`.
-   - `get_code_context(source, chunk_index)` — stage 2: "slow but complete".
-     Resolves the file (stored `absolute_path`, then the local assets
-     fallback) and returns the FULL enclosing function/class (AST span) or a
-     character-window fallback — capped at 12k chars.
+#### Step 1 — Core camera port (registry + device I/O + config) ✅ DONE 2026-10-30
 
-   The Python ingest script (`scripts/build_code_db.py`) stays Python-only
-   and is deliberately NOT ported (it only runs when the source changes).
-   Steps:
+- The 20-command registry ported 1:1 from `src/instar_wiki_agent/commands.py`
+  into `core/commands.rs` (the plan originally said "22"; both reference
+  registries actually contain **20** — caught on inventory, 2026-10-30; plan
+  corrected, and the Rust test
+  `registry_contains_all_21_commands_in_python_order` renamed to `…_20_…` —
+  its body always asserted the 20 ids, only the name was stale): field-spec kinds (toggle / int-range / choice / hex / polygon /
+  96-slot schedule), `validate_key`, `validate_changes` (incl. the
+  bool-is-not-an-int, flat-carries-a-key and duplicate-key rejections),
+  `command_reference()` and `format_change_lines()`. The registry is the
+  single source of truth for what may be written; the exact
+  rejection-message suite from `tests/test_camera.py` (12 parametrized
+  rejections + happy paths) is mirrored in the Rust unit tests.
+- `core/camera.rs`: `parse_flat` / `parse_group` (line-based parsers for
+  `field="v";` and `field[1]="v";` / `field['snap']="v";`, ignoring `cmd` /
+  `response` lines); `device_request` (`reqwest` + `.basic_auth`, per-request
+  timeout, CGI-path validation `^/param\.cgi$`, plus the
+  **empty-200-body guard** — unauthenticated cameras answer `200` with an
+  empty body → hard error, never parsed as "empty state");
+  `current_state` / `read_command` (read-only GETs); `build_write` (merged
+  full-field write: current state + overrides, per-key for group commands,
+  no partial writes); `execute_plan` (revalidate → read current state → one
+  merged write per change → read-back → per-key verification report
+  `ok`, `results[]`, `verification[cmd/key].verified`).
+- `core/config.rs`: `dotenvy` load (`dotenv_load` in `run()`) before building
+  the typed `Settings` — same env keys as Python
+  (`INSTAR_DEVICE_URL/USERNAME/PASSWORD`, `INSTAR_WIKI_BASE_EN/DE`,
+  `INSTAR_SEARCH_EN/DE`, `LLM_MODEL/LLM_BASE_URL[, LLM_API_KEY]`), same
+  validation rules, same defaults (`max_plan_age_seconds = 600`,
+  `max_response_length = 10000`). At config time: path/queries/credentials
+  embedded in the device base URL are rejected. The device section is
+  **optional**: a missing `INSTAR_DEVICE_URL` produces an unconfigured device
+  — never a config error — and the app starts camera-less. `.env.example`
+  carries the camera keys (shipped with the Python commits `907b1f9` /
+  `822b0a7`; verified, not redone). The typed `Settings` also already carries
+  the Phase-9 `codebase` section (`CODE_COLLECTION`, `CODE_DB_DIR`,
+  `CODE_ASSETS_DIR`, `CODE_EMBEDDING_MODEL`).
+- Evaluator parity hardening (was riding along in the same uncommitted WIP,
+  documented here as its own part): text fallback `language_from_text`
+  (parity with the Python `_language_from_text`), a dedicated
+  `EVALUATOR_TEMPERATURE = 0.0` for the classification call, joining Ollama's
+  `content`-as-array replies (parity `_content_to_text`), and after
+  `EVALUATOR_MAX_ATTEMPTS` the **exact Python `RuntimeError` message** is
+  surfaced (the previous silent-English fallback — a deviation recorded in
+  Phase 0 issue 1 — is gone; Python now errors here too, so behaviour is
+  parity).
+- New dependencies (`Cargo.toml`): `uuid v1` (`v4` feature — plan_id is 12-hex
+  like Python's `uuid.uuid4().hex[:12]`), `regex 1` (validation patterns),
+  `dotenvy 0.15`.
 
- 36. **Index format decision (spike, one morning, cap it).** The Python side
-     reads a Chroma collection (SQLite + HNSW binary) and embeds the query
-     with Ollama (`qwen3-embedding:0.6b`, OpenAI-compatible API). Options:
-     **(a) read the Chroma files directly in Rust** — SQLite for the
-     metadata, vectors from the HNSW blob, brute-force cosine rank in
-     memory (~600 vectors × 1024-d floats = ~2.5 MB; a simple kNN is fine,
-     no ANN needed). Risk: Chroma's persistence layout is an internal format
-     that can shift between chromadb versions — pin the writer version and
-     gate on a snapshot test against a real `db/` directory.
-     **(b) exporter (recommended default): a static, versioned JSON
-     artifact** `{"format": "instar.codeindex", "format_version": 1,
-     "chunks": [{source, absolute_path, language, chunk_index, start_index,
-     snippet, enclosing}], "vectors": vec2d}` — **implemented** as
-     `scripts/export_code_index.py` (one-shot step after
-     `scripts/build_code_db.py`; output already generated at
-     `db/object_detection/code_index.json`, 621 chunks / 1024-d, gitignored
-     like the index). Rust loads the artifact read-only, embeds the query
-     via the existing Ollama client, and ranks by cosine similarity. No
-     SQLite in the app, layout under our control, rebuild is a
-     Python-side concern. `enclosing` carries each chunk's precomputed
-     def/class line span (or null) from the same code the runtime uses —
-     see step 38. **Default: (b); revisit to (a) only if the exporter
-     proves awkward to regenerate.**
- 37. `core/codebase.rs` — mirror of `codebase.py`: `search_code` (embed
-     query via Ollama embeddings endpoint → cosine rank → same JSON shape as
-     the Python tool: `{"ok": true, "results": [{source, chunk_index,
-     start_index, snippet}]}`); `get_code_context` (resolve file → enclosing
-     block → window fallback, 12k cap). Errors are the same readable strings
-     ("index not found / not bundled", "no chunk found — run search first",
-     "source file not on disk") so model behaviour matches across languages.
- 38. **Parent-block extraction in Rust — slice the precomputed span, no
-     AST port.** The artifact's `enclosing` field carries each chunk's
-     enclosing `def`/`async def`/`class` line span (`{kind, name,
-     start_line, end_line}`, or null) computed by the SAME
-     `codebase.enclosing_span` the Python runtime uses, so the Rust app
-     does NOT port the AST logic: `get_code_context` slices
-     `lines[start_line-1 .. end_line]` from the resolved file (same header
-     format, 12k cap), and a null span means the character window around
-     `start_index`, ported from `codebase._window_around` (plain
-     arithmetic, no parser). A deterministic line scanner mimicking AST
-     line spans (a `def`/`class` line at indentation `n` owning the lines
-     below while indentation stays `> n`) is optional extra safety only —
-     if kept, unit-test it against the artifact's spans, which the
-     exporter generated with the Python side. Non-Python files (Dockerfile,
-     README) and syntax-error files land on the window path, exactly as in
-     Python.
- 39. Config + bundling: add `CODE_ASSETS_DIR` (where the bundled annotated
-     assets live next to `resources/` in the Tauri bundle) and keep the
-     stored-`absolute_path`-first, configured-dir-fallback order. The
-     embedding model stays the Ollama `qwen3-embedding:0.6b` via
-     `LLM_BASE_URL` (same single Ollama server); no new network dependency.
-     Missing index/model → the two tools return the readable "not built"
-     message instead of crashing; Ollama-down mid-call → the standard
-     LLM-error UX from §5, Phase 4.
- 40. Tests (wiremock Ollama + scripted LLM):
-     - `search_codebase` returns the canned vector ranking in the exact JSON
-       shape (including `ok`, `snippet` length, `chunk_index`);
-     - `get_code_context` delivers the full function for a fixture hit and
-       the window for a module-level offset, capped at 12k chars;
-     - the scripted-LLM two-step turn (`search_codebase` →
-       `get_code_context` with the same `source` + `chunk_index`) runs in
-       order and the final answer cites the file name (prompt rule 3);
-     - no-crash matrix: index missing, file missing, no chunk for the pair,
-       Ollama embeddings endpoint down — each yields the matching readable
-       tool error, the turn still terminates with `error`, never a panic.
-     *Exit criterion:* step 40 suite green + step 38 span-slice check green +
-     one live query where Python and Rust return the same top-k files (same
-     Ollama model, same query) and both deliver the same full function for
-     the top hit.
+*Exit criteria (met 2026-10-30):* `cargo test` 80/80 green (34 camera /
+config / validator tests mirror `tests/test_camera.py`); `npm test` 5/5;
+`npm run build` clean; plan + report updated; committed (two commits: code,
+then step documentation).
+Known state: `execute_plan` / `validate_changes` are unit-tested but
+**unreachable from the running app** — the LLM has no camera tools yet.
+Deliberate: that wiring is Steps 2–5.
+
+#### Step 2 — Read-only `investigate_device` tool ⬜
+
+`core/agent.rs` gains the first camera tool branch —
+`investigate_device(command_id)` (GET only, via `read_command` from
+`core/camera.rs`). Exact model-visible strings: `NO_CAMERA_MESSAGE` when the
+device section is unconfigured; unknown id →
+`"Unknown command id. Available: …"` listing the valid ids (verbatim from
+Python). Tool schema exposes `command_id` only. Mirror the two agent-tool
+tests from `tests/test_camera.py` (missing camera; unknown id).
+
+*Exit criteria:* branch + schema + tests green → plan + report updated →
+commit.
+
+#### Step 3 — `propose_device_changes` + approval pause ⬜
+
+`core/agent.rs`: the second camera branch —
+`propose_device_changes(changes_json)`: JSON-string array in; invalid JSON →
+`"changes_json is not valid JSON: …"` (never a crash); then parse →
+`validate_changes` (rejections stay model-visible errors — loop continues) →
+build `{plan_id, changes, created_at}` (`plan_id` = 12-hex uuid); **never
+writes**. When a valid plan is produced the loop **pauses**: a per-thread
+in-memory parking store holds the pending plan + run state, and the run
+terminates with the new typed event
+`AgentEvent::Approval { plan_id, changes, expires_in_seconds }` (added to
+`events.rs`; it is terminal for the turn, exactly like `done`). The TS
+`agent.ts` event type is extended in the same step so the wire contract
+stays 1:1.
+
+*Exit criteria:* invalid-JSON / invalid-changes / awaiting-and-stored tests
+green (mirror the three propose tests in `test_camera.py`) → plan + report
+updated → commit.
+
+#### Step 4 — `resolve_approval` IPC + server-side gates ⬜
+
+`commands.rs` (Tauri IPC): `resolve_approval(thread_id, decision, plan_id)`
+— **the only entry point that reaches `execute_plan`** (the write path is
+unreachable from the LLM). Server-side checks, identical to the Python
+approval node + actor node: decision must be `approve`/`reject`; `plan_id`
+must match the parked plan exactly; the plan must be unexpired
+(`max_plan_age_seconds = 600`); a plan is consumed on its first decision
+(no re-execution). Rejected / expired / wrong-id decisions produce a
+structured failure, fed back into the agent as a ground-truth message
+(`"Device execution result (ground truth…": <json>` shape), and the loop
+continues to a final answer. Approve → `execute_plan` (the merged full-field
+write) → verification report into the final answer.
+
+*Exit criteria:* actor-cluster mirror tests green (no-plan / id-mismatch /
+rejected / expired / executes-and-consumes / failed-report), with the
+zero-writes invariants holding at engine level → plan + report updated →
+commit.
+
+#### Step 5 — `ApprovalPanel` UI (EN/DE) + composer lock ⬜
+
+`ApprovalPanel` React component: plan rows (via `format_change_lines`), the
+"nothing written yet" hint, expiry caption, Approve (thumbs-up, primary) /
+Reject (thumbs-down, secondary) buttons disabled while a resume is in flight;
+EN/DE strings copied verbatim from `main.py` (`approval_title`,
+`approval_hint`, `approval_ready`, `approve`, `reject`, `executing`,
+`rejecting`, `expires`). Rendered when the `Approval` event arrives **and**
+on re-render while the thread still holds a pending plan (the equivalent of
+the Streamlit panel surviving reloads). Composer stays disabled until the
+decision is made.
+
+*Exit criteria:* `npm test` scenarios green (panel appears, approve path,
+reject path, new-chat clear) → plan + report updated → commit.
+
+#### Step 6 — Invariant suite (wiremock camera + scripted LLM) + optional camera ⬜
+
+Mirrors `tests/test_camera.py::test_graph_*` end-to-end:
+
+- **zero** `set*` requests hit the mock before a decision;
+- exactly **one** merged full-field write after approve (exact param set
+  asserted, e.g. `cmd=setmdattr, area=1, enable=1, rect=1, s=80, …`);
+- read-back present and `verified: true`;
+- reject / wrong `plan_id` / expired plan → zero writes + structured failure
+  surfaced in the final message;
+- flat command (`odattr`) flow through the same gate, key omitted in the
+  write;
+- empty-200-body → hard error; bad CGI path → config/build-time rejection.
+
+Plus **optional camera** (parity with the Python change, 2026-10-24): with
+the device section unset, both camera tools answer with the single
+structured, non-crashing
+error (`NO_CAMERA_MESSAGE`: `"No camera is configured. Set INSTAR_DEVICE_URL
+…"`), the approval flow is unreachable (no proposal can ever be built), and
+`execute_plan` keeps the same guard as a last line of defence (an approved
+plan executed against an unconfigured camera reports a clean failure,
+wrote nothing). Test: the unconfigured camera never emits a request to the
+wiremock.
+
+*Exit criteria:* wiremock suite green with the zero-writes-before /
+single-write-after invariants → plan + report updated → commit.
+
+#### Step 7 — Close: live check (camera permitting) + report + gate ⬜
+
+Live check against the real camera (same as the Python app): investigate →
+propose → panel → approve → verified report; then reject a fresh plan →
+camera state unchanged (read before/after). **If no camera is reachable from
+this box (the Python `test_live_camera_read_only` auto-skips here), the
+Step-6 wiremock suite is the exit criterion and the live check is recorded
+as deferred with the reason — same treatment as the reference suite.**
+Finish the Phase 8 sections of `rust_migration_report.md` (issues + time per
+step), tick the Phase 8 lines of the acceptance checklist (§8), commit.
+
+### Phase 9 — Codebase RAG tools (object-detection source search)
+
+> Same execution protocol as Phase 8: step → green suites → plan → report →
+> commit.
+
+**Index format — ✅ DECIDED & SOLVED (Python side, 2026-10-25).** The
+recommended static, versioned artifact (the original step-36 option (b)) is
+implemented as `scripts/export_code_index.py` and **already generated**:
+`db/object_detection/code_index.json` — `"format": "instar.codeindex"`,
+`format_version: 1`, 621 chunks, 35 files, 1024-d vectors,
+`qwen3-embedding:0.6b`, each chunk carrying its precomputed `enclosing`
+span. The Rust app loads this artifact read-only — **no SQLite / HNSW /
+Chroma in the Rust side**, no index-format risk; the original format spike
+is closed by the Python-side decision. `scripts/build_code_db.py` stays
+Python-only (it only runs when the source changes) and is deliberately **not**
+ported. Two read-only tools, the same two-stage pattern as wiki
+search → scrape: `search_codebase(query, limit)` (stage 1, vector
+similarity — returns `{source, chunk_index, start_index, snippet}` per hit,
+plus `ok`) and `get_code_context(source, chunk_index)` (stage 2, "slow but
+complete" — the FULL enclosing function/class or a character-window
+fallback, capped at 12k chars).
+
+#### Step 1 — `core/codebase.rs` (load, embed, rank, context) ⬜
+
+- `search_code(query, limit)` — embeds the query via the Ollama embeddings
+  endpoint (small addition to `LlmClient`; same server via `LLM_BASE_URL`,
+  model `CODE_EMBEDDING_MODEL`), ranks the in-memory chunks by cosine —
+  ~621 × 1024-f vectors ≈ 2.5 MB, hand-rolled dot product, **no `ndarray`** —
+  and returns the same JSON shape as the Python tool: `{"ok": true,
+  "results": [{source, chunk_index, start_index, snippet}]}`.
+- `get_code_context(source, chunk_index)` — resolves the file (stored
+  `absolute_path` first, then `CODE_ASSETS_DIR/source`), slices the
+  precomputed `enclosing` span (`lines[start_line-1..end_line]`, same header
+  format, 12k cap); a null span means the character window around
+  `start_index` (port of `codebase._window_around` — plain arithmetic, no
+  parser). **No AST port**: the spans come from the artifact, computed by
+  the same `enclosing_span` code the Python runtime uses; non-Python files
+  (Dockerfile, README) and syntax-error files land on the window path,
+  exactly as in Python.
+- Identical readable error strings as Python: `"Codebase index not found at
+  {dir}. Build it with `python scripts/build_code_db.py` (needs Ollama…)"`,
+  `"No chunk {i} found for '{src}'. Run search_codebase first…"`,
+  `"Source file for '{src}' not found on disk (tried {a} and {b})…rebuild
+  the index…"`, `"limit must be >= 1, got {k}"`.
+- Config: keys + defaults already live in `Settings` (Phase 8 Step 1:
+  `CODE_COLLECTION`, `CODE_DB_DIR`, `CODE_ASSETS_DIR`,
+  `CODE_EMBEDDING_MODEL`, `CODE_EMBEDDING_BASE_URL` → falls back to
+  `LLM_BASE_URL`). Missing index/model → the readable "not built" message
+  instead of a crash; Ollama-down mid-call → the standard LLM-error UX from
+  Phase 4.
+
+*Exit criteria:* no-crash matrix green (index missing / file missing / no
+chunk for the pair / embeddings endpoint down — each yields the matching
+readable tool error, the turn still terminates with `error`, never a panic);
+span-slice + window tests mirror `tests/test_codebase.py` — `enclosing_*`
+and the `get_code_context` cluster ✓ → plan + report updated → commit.
+
+#### Step 2 — Tool wiring + two-step turn + live A/B ⬜
+
+`core/agent.rs`: register `search_codebase(query, limit=5)` and
+`get_code_context(source, chunk_index=0)` branches + the model-visible
+schemas (arg names exactly as the Python tools). Scripted-LLM test: the
+two-step turn (`search_codebase` → `get_code_context` with the same
+`source` + `chunk_index`) runs in order and the final answer cites the file
+name (prompt rule). Live A/B: the same question through
+`agent.py::stream_query` (Python, real Ollama) and `core::run_stream` (Rust,
+real Ollama — same local `qwen3-embedding:0.6b`, so top-k is comparable):
+same top-k sources, and both deliver the same full function for the top
+hit. Transcript saved under `tests/` for the record.
+
+*Exit criteria:* suite green + A/B transcript saved → plan + report updated
+→ commit.
+
+#### Step 3 — Close: report + docs + gate ⬜
+
+Finish the Phase 9 sections of `rust_migration_report.md` (issues + time per
+step), README (codebase tools; the `.env` codebase keys are already
+documented), tick the Phase 9 lines of the acceptance checklist (§8),
+commit.
 
 
 ## 6. Risks & open questions (defaults in bold)
