@@ -20,6 +20,12 @@ export interface Strings {
   executing: string;
   rejecting: string;
   thought: string;
+  approval_title: string;
+  approval_hint: string;
+  approval_ready: string;
+  approve: string;
+  reject: string;
+  expires: string;
   interface_language: string;
   language_note: string;
   error_prefix: string;
@@ -39,9 +45,17 @@ export const STRINGS: Record<Lang, Strings> = {
       "Type your question here, e.g. 'How do I configure the INSTAR MQTT Broker?'",
     thinking: "Thinking",
     search: "Searching the wiki",
-    executing: "Executing",
-    rejecting: "Rejecting",
+    // `main.py` uses these same two strings for the resume status cue AND the
+    // in-panel caption — verbatim, full sentences (Step 5 owns the wording).
+    executing: "Applying the approved changes...",
+    rejecting: "Cancelling the plan. No changes will be made.",
     thought: "Thought",
+    approval_title: "Approve these camera changes?",
+    approval_hint: "Nothing has been written to the camera yet.",
+    approval_ready: "Plan ready for your approval",
+    approve: "Approve & apply",
+    reject: "Reject",
+    expires: "This approval expires in {seconds} seconds.",
     interface_language: "Interface language",
     language_note:
       "Menus only — the answer always follows the language of your question.",
@@ -64,9 +78,15 @@ export const STRINGS: Record<Lang, Strings> = {
       "Gib hier deine Frage ein, z. B. 'Wie konfiguriere ich den INSTAR MQTT Broker?'",
     thinking: "Denke nach",
     search: "Durchsuche das Wiki",
-    executing: "Führe aus",
-    rejecting: "Lehne ab",
+    executing: "Genehmigte Änderungen werden angewendet...",
+    rejecting: "Plan wird verworfen. Es werden keine Änderungen vorgenommen.",
     thought: "Nachgedacht",
+    approval_title: "Diese Kameraveränderungen genehmigen?",
+    approval_hint: "Es wurde noch nichts auf die Kamera geschrieben.",
+    approval_ready: "Plan bereit zur Genehmigung",
+    approve: "Genehmigen & anwenden",
+    reject: "Ablehnen",
+    expires: "Diese Genehmigung läuft in {seconds} Sekunden ab.",
     interface_language: "Oberflächensprache",
     language_note:
       "Betrifft nur die Menüs — die Antwort richtet sich immer nach der " +

@@ -1107,3 +1107,114 @@ session ends, so the next session resumes from a file, not from memory.*
   camera + 4-turn script + write-count invariant) is the step's real
   deliverable: it's the only test where "exactly one camera write" is
   a measured fact instead of an assertion about code paths.
+
+### Step 5 — `ApprovalPanel` UI (EN/DE) + composer lock ✅ DONE 2026-10-31
+
+- **Delivered**
+  - `i18n.ts`: all 8 panel strings verbatim from `main.py` (EN 101–108,
+    DE 139–146): `approval_title` / `approval_hint` / `approval_ready` /
+    `approve` / `reject` / `expires` (with the `{seconds}` placeholder).
+    The Step 4 provisional short labels `executing` (`"Executing"` / `"Führe
+    aus"`) and `rejecting` (`"Rejecting"` / `"Lehne ab"`) were swapped for
+    the verbatim full sentences — "Applying the approved changes..." /
+    "Genehmigte Änderungen werden angewendet..." and "Cancelling the plan.
+    No changes will be made." / "Plan wird verworfen. Es werden keine
+    Änderungen vorgenommen." — because in Python the SAME strings serve both
+    the resume status cue (`main.py:331`) and the post-decision panel
+    caption (`main.py:230`); the dual-role design is kept deliberately.
+  - `approvalFormat.ts`: `formatChangeLines`, a verbatim port of
+    `commands.py::format_change_lines`. Row shapes: `- {id}/{key_field}={key}:
+    k1=v1, k2=v2` (fields in `Object.keys(params).sort()` order — byte-identical
+    to Python's `sorted(params.items())`), `- {id}: (no fields)`, and the
+    defensive non-dict `- {pyRepr}` path. The only registry knowledge it
+    carries is `GROUP_KEY_FIELD`: the 5 group-scoped commands and their key
+    fields from `core/commands.rs` (`sdaction`/`ftpaction`→`type`,
+    `coverattr`/`mdattr`→`area`, `scheduleex`→`ename`), which is exactly
+    `commands.py`'s `scope="group"` set — a flat command never shows a key.
+  - `components/ApprovalPanel.tsx`: the React port of
+    `_render_approval_panel` in identical structure: bold title → hint
+    caption → `<pre>` with the joined lines → `expires` caption (seconds
+    filled from the plan) → `thumbs_up`/`thumbs_down` buttons (the full
+    Material Symbols web font was already loaded, so no new asset) →
+    the executing/rejecting caption, rendered only once a decision exists.
+    Buttons `disabled={decision != null}` — the panel can't be double-decided
+    by render, and `App.decideTurn` adds the `busyRef` guard for a click
+    before React re-renders.
+  - `StatusCue.tsx`: `CueTone` + `TONE_ICON` extended with `approval`
+    (`task_alt` icon, steady `cue--done` styling) — the "Plan ready for
+    your approval" state is the Streamlit `approval_ready` complete state:
+    resting, not shimmering.
+  - `App.tsx`: `Turn` gains `resume: string` (post-decision narration —
+    separate from `assistant`, mirroring Python's "resumed run is streamed
+    as the NEXT assistant message") and `approval?: { plan, decision }`.
+    `runAsk` handles the terminal `approval` event (park the plan, set the
+    ready cue) and — key change — `finally` no longer touches the no-response
+    branch when the turn paused parked. New
+    `hasPendingPlan(turns)` = any turn with a plan of `decision === null`:
+    it both disables the Composer (`submit_mode="disable"` equivalent) and
+    blocks new questions at the top of `runAsk`. New
+    `decideTurn(idx, decision)`: freezes the buttons (`decision` set in
+    state) + `busyRef`, calls `resolveApproval(plan_id, decision)`, streams
+    resume events into `turn.resume`, parks a fresh `decision: null` plan if
+    the resumed run re-proposes (`approval` again), and maps `error` to the
+    error cue. Render order = Python: user bubble → cue → proposal narration
+    → panel → (decided caption inside the panel) → resume narration bubble.
+  - `theme.css`: `.approval*` (panel with primary-accented border, muted
+    captions, monospaced `pre` with a dark inset, pill buttons — primary
+    filled, secondary outline — dimmed when disabled).
+  - `App.test.tsx`: the `vi.mock("./agent")` factory now exports
+    `resolveApproval`; `beforeEach` resets both fakes. 4 new scenarios
+    against the REAL UI (jsdom, no Tauri):
+    1. *panel appears* — `approval` event with one group command
+       (`mdattr` key 1, params `{s:85, enable:1}` deliberately unsorted) and
+       one flat command (`odattr`) → panel renders byte-exact rows
+       (`- mdattr/area=1: enable=1, s=85` / `- odattr: enable=1`), the
+       `expires` caption filled with 600, the proposal narration kept as
+       the assistant bubble, `approval_ready` cue, both buttons enabled,
+       composer LOCKED.
+    2. *approve path* — `resolveApproval` called EXACTLY ONCE with
+       `("ab12cd34ef56", "approve", fn)`; resume tokens land in their own
+       bubble; executing caption shown; both buttons frozen; composer
+       UNLOCKED; exactly 3 bubbles (user + proposal + resume).
+    3. *reject path* — same invariants with `"reject"` + the rejecting
+       caption.
+    4. *new-chat clear* — New chat wipes a pending panel and its lock.
+  - `approvalFormat.test.ts`: 3 unit pins covering the line shapes the
+    App-level tests don't — `(no fields)`, missing `command_id` → `?`,
+    non-dict entries → `- 42` / `- 'oops'`.
+- **Green gate**
+  - `npm test`: 12 passed (2 files: App 9 + approvalFormat 3).
+  - `npm run build`: tsc strict + vite clean.
+  - `cargo test --lib`: 104 passed / 0 failed — unchanged (frontend-only
+    step; no Rust touched).
+  - Python parity trio: 93 passed, 1 skipped (live-camera test).
+- **Issues + time**
+  1. **`jest-dom` matchers aren't in the toolchain.** `toBeEnabled` /
+     `toBeDisabled` don't exist here (no `@testing-library/jest-dom` setup);
+     the first test draft used them and failed with "Invalid Chai property".
+     Fixed with plain DOM assertions (`(el as HTMLButtonElement).disabled
+     .toBe(true|false)`) — no new dependency, consistent with the file's
+     existing style.
+  2. **`role="status"` is already spoken for.** Both test drafts queried
+     the deciding caption via `getByRole("status", { name: … })` — but
+     every `StatusCue` renders `role="status"` too, so the query matched
+     multiple elements. Pinned the assertions to the unique class
+     `.approval-caption--decided` instead (textContent exact match).
+  3. **TS2871 on the params cast.** `(c["params"] ?? null) as Record<…>|null
+     ?? {}` compiled to "always nullish" under strict. Collapsed to the
+     obvious `(c["params"] ?? {}) as Record<string, unknown>`.
+  4. **Time taken:** 2026-10-31 ~01:40 → ~04:29 HKT (≈ 3 h active across
+     gate runs): verbatim copy + dual-role string swap, the formatter + its
+     registry slice, the panel, the `Turn` split + `decideTurn`/
+     `hasPendingPlan` wiring, CSS, 7 new test scenarios, 3 docs updates.
+- **Difficulty read:** the *copy* was the easy part — `main.py` is
+  authoritative and verbatim is verbatim. The real work was modeling Python's
+  "the resumed run is the next assistant message" as data: the `Turn` had to
+  grow a second narrator slot (`resume`) without touching the existing
+  `assistant` path, and the composer/deadlock interplay had to stay
+  Streamlit-shaped (`submit_mode="disable"` + "never interrupt an in-flight
+  stream") — which is why `active` (a run is in flight) and
+  `hasPendingPlan` (a decision is owed) are two different locks with two
+  different release points. And the test DOM taught its lessons: two
+  collisions (`jest-dom` matchers, `role="status"` reuse) from assuming a
+  richer test environment than this one has.

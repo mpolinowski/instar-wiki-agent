@@ -634,7 +634,7 @@ pin the ENGINE-level invariants (gate order, single execution, zero
 writes on every non-approved path), which the 7 `resolve_*` tests + the
 E2E hold.
 
-#### Step 5 — `ApprovalPanel` UI (EN/DE) + composer lock ⬜
+#### Step 5 — `ApprovalPanel` UI (EN/DE) + composer lock ✅
 
 `ApprovalPanel` React component: plan rows (via `format_change_lines`), the
 "nothing written yet" hint, expiry caption, Approve (thumbs-up, primary) /
@@ -648,6 +648,67 @@ decision is made.
 
 *Exit criteria:* `npm test` scenarios green (panel appears, approve path,
 reject path, new-chat clear) → plan + report updated → commit.
+
+Done 2026-10-31. Delivered:
+- `i18n.ts`: the 8 panel strings verbatim from `main.py`'s EN/DE tables
+  (101–108 / 139–146): `approval_title`, `approval_hint`, `approval_ready`,
+  `approve`, `reject`, `expires` (with the `{seconds}` placeholder) — and
+  the Step 4 provisional short labels `executing`/`rejecting` swapped to
+  the verbatim full sentences ("Applying the approved changes..." /
+  "Cancelling the plan. No changes will be made."; DE likewise). In Python
+  the same two strings serve DOUBLE duty: the resume status cue
+  (`main.py:331`, `t.get(payload, payload)`) and the post-decision panel
+  caption (`main.py:230`) — Step 5 keeps that one-string-two-roles design.
+- `approvalFormat.ts`: `formatChangeLines`, a verbatim port of
+  `commands.py::format_change_lines` — `- {id}/{key_field}={key}: k=v, …`
+  (fields via `Object.keys(params).sort()`, exactly Python's
+  `sorted(params.items())`), `- {id}: (no fields)`, non-dict →
+  `- {pyRepr}`. Registry knowledge = `GROUP_KEY_FIELD`: the 5 `key_group`
+  commands from `core/commands.rs` (itself ordered like `commands.py::COMMANDS`):
+  `sdaction`/`ftpaction`→`type`, `coverattr`/`mdattr`→`area`,
+  `scheduleex`→`ename`.
+- `components/ApprovalPanel.tsx`: the React port of
+  `main.py::_render_approval_panel`, 1:1 in structure and copy — title
+  (bold) → hint caption → `<pre>` of the plan rows → `expires` caption with
+  seconds filled → two buttons (thumbs_up/thumbs_down, already in the
+  loaded Material Symbols set) → the post-decision executing/rejecting
+  caption. Buttons freeze the moment a decision is set (`disabled`), so a
+  plan can be decided at most once per render.
+- `components/StatusCue.tsx`: `CueTone`/`TONE_ICON` + `approval`
+  (`task_alt` icon, steady `cue--done` styling — Streamlit's
+  `approval_ready` complete state; not shimmering, awaiting a decision).
+- `App.tsx`: the `Turn` model split into `assistant` (pre-pause narration)
+  + `resume` (post-decision narration) + `approval? { plan, decision }`;
+  `runAsk` now handles the terminal `approval` event (park the plan,
+  `approval_ready` cue, release `active`, keep the composer locked);
+  `hasPendingPlan(turns)` locks the composer AND blocks new questions until
+  a decision is made; `decideTurn(idx, decision)` freezes the buttons first
+  (double-submit impossible), calls `resolveApproval(plan_id, decision)`,
+  streams the resume into `turn.resume`, parks a fresh `decision: null`
+  plan if the model re-proposes, and turns an `error` into the error cue.
+  Render order mirrors Python: proposal narration → panel → (decided)
+  caption → resume narration as a separate assistant message.
+- `theme.css`: the `.approval*` section — primary-accented panel border,
+  muted captions, monospaced `<pre>` block, pill buttons (primary green /
+  secondary outline), dimmed `:disabled`.
+- `App.test.tsx`: the `./agent` mock factory now exports
+  `resolveApproval`; 4 new scenarios — panel appears on the `approval`
+  event (byte-exact rows for the group command `mdattr/area=1` + the flat
+  `odattr`, `expires` filled with 600, both buttons enabled, composer
+  LOCKED), approve path (`resolveApproval` called exactly once with the
+  exact `plan_id`+`"approve"`, resume narration lands in its own bubble,
+  both buttons frozen, executing caption shown, composer UNLOCKED, exactly
+  3 bubbles), reject path (same invariants, `"reject"` + rejecting
+  caption), new-chat clears a pending panel and unlocks the composer.
+- `approvalFormat.test.ts`: 3 unit pins for the line shapes the App-level
+  tests don't reach — `(no fields)`, missing-`command_id` `?` prefix,
+  non-dict `- <repr>` defensive rendering.
+
+Exit evidence (2026-10-31, HKT): npm test 12/12 (9 App incl. the 4 new
+approval scenarios + 3 formatter pins); `npm run build` clean (tsc strict);
+cargo test 104/104 (unchanged — frontend-only step); Python parity trio
+(`test_camera.py`/`test_codebase.py`/`test_evaluator.py`) 93 passed /
+1 skipped.
 
 #### Step 6 — Invariant suite (wiremock camera + scripted LLM) + optional camera ⬜
 

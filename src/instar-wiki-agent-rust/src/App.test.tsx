@@ -20,12 +20,13 @@ import { act } from "react";
 // (which hooks `afterEach` at import time) never registers itself.
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import App from "./App";
-import { streamAsk } from "./agent";
+import { resolveApproval, streamAsk } from "./agent";
 import { t } from "./i18n";
 
 /** The fake transport — stand-in for the Rust `stream_ask` command. */
 vi.mock("./agent", () => ({
   streamAsk: vi.fn(),
+  resolveApproval: vi.fn(),
 }));
 
 /**
@@ -59,6 +60,52 @@ function mockStreamError() {
   });
 }
 
+// ---------------- Phase 8, Step 5 — approval panel helpers ---------------- //
+
+/** A pending camera plan: one group-scoped + one flat command (exact wire shape). */
+const PLAN_ID = "ab12cd34ef56";
+const CHANGES: unknown[] = [
+  { command_id: "mdattr", key: 1, params: { s: 85, enable: 1 } },
+  { command_id: "odattr", key: null, params: { enable: "1" } },
+];
+
+// `formatChangeLines` output for CHANGES — fields sorted per change, group
+// row shows `mdattr/area=1`, the flat row carries no key (byte-exact).
+const CODE_LINES = "- mdattr/area=1: enable=1, s=85\n- odattr: enable=1";
+
+/** Proposal turn: narration, then the terminal `approval` event. */
+function mockStreamApproval() {
+  vi.mocked(streamAsk).mockImplementation((_query, onEvent) => {
+    onEvent({ type: "status", code: "thinking" });
+    onEvent({ type: "token", text: "I propose this plan. " });
+    onEvent({ type: "approval", plan_id: PLAN_ID, changes: CHANGES, expires_in_seconds: 600 });
+    return Promise.resolve(null);
+  });
+}
+
+/**
+ * Resume stream for a decision (the `resolve_approval` command's shape):
+ * the status cue (`executing` / `rejecting`), the answer tokens, `done`.
+ */
+function mockResolve(decision: "approve" | "reject", pieces: string[]) {
+  const answer = pieces.join("");
+  vi.mocked(resolveApproval).mockImplementation((_planId, _d, onEvent) => {
+    onEvent({ type: "status", code: decision === "approve" ? "executing" : "rejecting" });
+    for (const piece of pieces) {
+      onEvent({ type: "token", text: piece });
+    }
+    onEvent({ type: "done", text: answer });
+    return Promise.resolve(null);
+  });
+}
+
+const composerBox = () =>
+  screen.getByPlaceholderText(/Type your question|Gib hier deine Frage ein/);
+
+// No @testing-library/jest-dom in this setup — plain DOM property checks.
+const btn = (name: string) =>
+  screen.getByRole("button", { name }) as HTMLButtonElement;
+
 /** Type into the composer and press Enter (the native `submit` path). */
 async function submit(question: string) {
   const box = screen.getByPlaceholderText(/Type your question/);
@@ -84,6 +131,7 @@ describe("App (test_main.py ports, plan step 22)", () => {
   //     throwing `onEvent is not a function` and failing the test.
   beforeEach(() => {
     vi.mocked(streamAsk).mockReset();
+    vi.mocked(resolveApproval).mockReset();
   });
   afterEach(() => cleanup());
 
@@ -170,5 +218,101 @@ describe("App (test_main.py ports, plan step 22)", () => {
     expect(screen.getByRole("button", { name: DE.suggestions[0] })).toBeTruthy();
     // The English copy is gone.
     expect(screen.queryByPlaceholderText(/Type your question/)).toBeNull();
+  });
+});
+
+describe("approval panel (Phase 8, Step 5)", () => {
+  beforeEach(() => {
+    vi.mocked(streamAsk).mockReset();
+    vi.mocked(resolveApproval).mockReset();
+  });
+  afterEach(() => cleanup());
+
+  it("shows the panel when the approval event arrives, and locks the composer", async () => {
+    mockStreamApproval();
+    render(<App />);
+    await submit("Turn on motion detection for area 1");
+
+    // The panel renders in the Python order: title, hint, code, expires…
+    const panel = await screen.findByRole("group", { name: EN.approval_title });
+    expect(panel.textContent).toContain(CODE_LINES);
+    expect(
+      screen.getByText(EN.expires.replace("{seconds}", "600")),
+    ).toBeTruthy();
+    // …the "ready" cue replaced the shimmer…
+    expect(screen.getByText(EN.approval_ready)).toBeTruthy();
+    // …the proposal narration survived as the assistant message…
+    expect(screen.getByText("I propose this plan.")).toBeTruthy();
+    // …and both decision buttons are live and enabled.
+    expect(btn(EN.approve).disabled).toBe(false);
+    expect(btn(EN.reject).disabled).toBe(false);
+    // The composer stays locked while the plan awaits a decision.
+    expect((composerBox() as HTMLTextAreaElement).disabled).toBe(true);
+  });
+
+  it("approve path: consumes the decision once, narrates the resume, freezes the panel", async () => {
+    mockStreamApproval();
+    mockResolve("approve", ["Applied: ", "motion detection is on."]);
+    render(<App />);
+    await submit("Turn on motion detection for area 1");
+
+    await screen.findByRole("group", { name: EN.approval_title });
+    fireEvent.click(screen.getByRole("button", { name: EN.approve }));
+
+    // The resume narration streamed into its own bubble…
+    expect(await screen.findByText("Applied: motion detection is on.")).toBeTruthy();
+    // …the decision went to the exact parked plan, exactly once…
+    expect(resolveApproval).toHaveBeenCalledTimes(1);
+    expect(resolveApproval).toHaveBeenCalledWith(
+      PLAN_ID,
+      "approve",
+      expect.any(Function),
+    );
+    // …the executing caption appeared, both buttons froze…
+    expect(document.querySelector(".approval-caption--decided")?.textContent).toBe(EN.executing);
+    expect(btn(EN.approve).disabled).toBe(true);
+    expect(btn(EN.reject).disabled).toBe(true);
+    // …and the composer unlocked again (the plan is decided).
+    expect((composerBox() as HTMLTextAreaElement).disabled).toBe(false);
+    // User + proposal + resume = exactly three bubbles.
+    expect(bubbleCount()).toBe(3);
+  });
+
+  it("reject path: decides once with 'reject' and shows the rejecting caption", async () => {
+    mockStreamApproval();
+    mockResolve("reject", ["Rejected — ", "nothing was written."]);
+    render(<App />);
+    await submit("Turn on motion detection for area 1");
+
+    await screen.findByRole("group", { name: EN.approval_title });
+    fireEvent.click(screen.getByRole("button", { name: EN.reject }));
+
+    expect(await screen.findByText("Rejected — nothing was written.")).toBeTruthy();
+    expect(resolveApproval).toHaveBeenCalledTimes(1);
+    expect(resolveApproval).toHaveBeenCalledWith(
+      PLAN_ID,
+      "reject",
+      expect.any(Function),
+    );
+    expect(document.querySelector(".approval-caption--decided")?.textContent).toBe(EN.rejecting);
+    expect(btn(EN.approve).disabled).toBe(true);
+    expect((composerBox() as HTMLTextAreaElement).disabled).toBe(false);
+  });
+
+  it("New chat clears a pending approval panel and unlocks the composer", async () => {
+    mockStreamApproval();
+    render(<App />);
+    await submit("Turn on motion detection for area 1");
+
+    // Panel present, composer locked…
+    expect(await screen.findByRole("group", { name: EN.approval_title })).toBeTruthy();
+    expect((composerBox() as HTMLTextAreaElement).disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: /New chat/ }));
+
+    // …everything about the plan is gone, and asking is possible again.
+    expect(screen.queryByRole("group", { name: EN.approval_title })).toBeNull();
+    expect(bubbleCount()).toBe(0);
+    expect((composerBox() as HTMLTextAreaElement).disabled).toBe(false);
   });
 });

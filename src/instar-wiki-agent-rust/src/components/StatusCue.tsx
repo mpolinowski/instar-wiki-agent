@@ -14,6 +14,7 @@ export type CueTone =
   | "search"
   | "executing"
   | "rejecting"
+  | "approval"
   | "thought"
   | "error"
   | "no-response";
@@ -21,10 +22,13 @@ export type CueTone =
 const TONE_ICON: Record<CueTone, string> = {
   thinking: "psychology",
   search: "search",
-  // Resume-path cues (approval decision in flight / declined) — proper
-  // wording lands with the approval panel (Phase 8, Step 5).
+  // Resume-path cues (approval decision in flight / declined) — the wording
+  // is the `main.py` verbatim `executing` / `rejecting` (Step 5).
   executing: "sync",
   rejecting: "block",
+  // The turn paused on a camera plan: steady (not shimmering), awaiting a
+  // decision — Streamlit's `approval_ready` complete state.
+  approval: "task_alt",
   thought: "check",
   error: "error",
   "no-response": "chat_bubble",

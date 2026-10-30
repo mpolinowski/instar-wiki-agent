@@ -377,3 +377,92 @@ body {
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* ------------------------------------------------- approval panel (Step 5) */
+
+.approval {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 720px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--primary);
+  border-radius: var(--radius);
+  background: var(--bg-alt);
+}
+
+.approval-title {
+  font-weight: 700;
+  font-size: 14.5px;
+}
+
+.approval-caption {
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.approval-caption--decided {
+  color: var(--link);
+}
+
+.approval-code {
+  margin: 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre;
+}
+
+.approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.approval-btn {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font: inherit;
+  font-size: 13.5px;
+  padding: 7px 16px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.approval-btn .material-symbols-rounded {
+  font-size: 18px;
+}
+
+.approval-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.approval-btn--primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #0b1f19;
+  font-weight: 600;
+}
+
+.approval-btn--primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.approval-btn--secondary {
+  background: transparent;
+  color: var(--text);
+}
+
+.approval-btn--secondary:hover:not(:disabled) {
+  border-color: var(--primary);
+}
