@@ -1469,3 +1469,65 @@ session ends, so the next session resumes from a file, not from memory.*
   character-accurate was the whole job. The clean part was that the artifact
   already carried the `enclosing` span, so the one thing that would have been
   a real port (a Python AST) turned out to be a read.
+
+### Step 2 — tool wiring + two-step turn + live A/B ✅ DONE 2026-11-02
+
+- **Delivered**
+  - `core/agent.rs`: wired the two codebase tools into the ReAct loop.
+    * dispatch arms `search_codebase` (args `query` + `limit`, default 5) and
+      `get_code_context` (args `source` + `chunk_index`, default 0);
+    * `search_codebase` (async): error → compact `{"ok": false, "error": …}`
+      (new `tool_error` helper, shared with the device tools), no hits →
+      `No code sections found for: {query}`, hits → pretty
+      `{"ok": true, "results": […]}` (the Python `indent=2` success shape);
+    * `get_code_context` (sync): ok → the **raw** context string (not JSON),
+      error → compact `{"ok": false, …}`;
+    * `search_codebase_schema()` + `get_code_context_schema()` with the exact
+      Python argument names; the per-invocation tool array is now the six tools
+      in Python order, and both tool-name asserts were updated to match.
+  - Scripted-LLM two-step turn test
+    `run_loop_two_stage_codebase_search_then_context`: `search_codebase` →
+    `get_code_context` (same `source` + `chunk_index`) → a final answer that
+    cites `worker.py`; asserts the six-message transcript, the stage-1 pretty
+    JSON echoing `source` + `chunk_index`, the stage-2 raw full-function text
+    (not JSON), and exactly one embeddings call.
+  - Live A/B harness (Ollama, real embeddings): `tests/live_codebase_ab.py`
+    (Python half) + `…/examples/live_codebase_ab.rs` (Rust half) + the
+    `tests/run_codebase_ab.sh` driver that runs both, diffs the **deterministic**
+    tool layer, and assembles `tests/ab_codebase_transcript.md`.
+- **Green gate**
+  - `cargo test --lib`: **117/117** (was 116; +1 two-step turn test).
+  - `cargo clippy --lib`: clean for the new `agent.rs` code; the 3 pre-existing
+    `if`-collapse lints in `agent_step` left untouched (out of scope).
+  - `cargo build --examples`: clean (new `live_codebase_ab` example builds).
+  - `npm test`: 12/12; `npm run build`: clean (frontend untouched).
+  - Python parity trio: 93 passed, 1 skipped.
+  - **Live A/B: PASS.** For *"how are object detection events queued and
+    processed by the worker"*: stage-1 **top-k identical**
+    (`start_watchdog.py#6, start_watchdog.py#1, run_od_model_server.py#8,
+    start_watchdog.py#0, cloud_pipeline/_detector.py#0`) and stage-2 **top
+    function byte-identical** (8343 bytes, `# Full block (ClassDef:
+    EventDetector) in start_watchdog.py`). Both halves returned `LIVE_AB_OK`.
+- **Issues + time**
+  1. **Python reads Chroma, Rust reads `code_index.json`.** For top-k to match,
+     both artifacts must carry the same vectors and the same precomputed
+     `enclosing` span. They do — the Python export writes both from the same
+     `enclosing_span` over the same source files, and both halves hit the same
+     Ollama `/v1/embeddings`. So the "two backends" only changes how a store is
+     *opened*, not what a query *returns*.
+  2. **Formatting trap caught by the A/B:** an early Rust example printed a JSON
+     string with `format!("{}", value)`, which serializes it with quotes —
+     producing `"file.py"#6` instead of `file.py#6` and a *spurious* top-k
+     "mismatch." Fixed at the source (`.as_str()`) and the rediff came back
+     clean. Cheap reminder that the A/B compares *printed* bytes, so the
+     renderer has to be honest.
+  3. **Time taken:** 2026-11-02 ~03:40 → ~04:40 HKT (≈ 60 min: dispatch arms +
+     two tool methods + two schemas, one scripted turn, two A/B halves + driver,
+     the live run, docs).
+- **Difficulty read:** the tool wiring was the easy, mostly-mechanical half.
+  The live A/B is what makes it real, and it paid off exactly where expected —
+  it caught a *display* bug (quoted JSON) that a unit test never would, because
+  the unit tests parse the JSON rather than the printed bytes. Comparing two real
+  implementations against one real embedding server means I can state the
+  deterministic parity with a saved transcript and two empty `diff`s instead of
+  a hand-waved "it looks the same."

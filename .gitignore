@@ -20,3 +20,6 @@ wails-binary
 temp
 db/object_detection
 assets/object-detection
+
+# A/B live runs: keep the human transcript, ignore the raw per-half logs
+tests/ab_artifacts

@@ -292,6 +292,8 @@ impl Agent {
         let tools = vec![
             SearchTool::schema(),
             ScrapeTool::schema(),
+            search_codebase_schema(),
+            get_code_context_schema(),
             investigate_device_schema(),
             propose_device_changes_schema(),
         ];
@@ -434,6 +436,23 @@ impl Agent {
                 }
                 None => format!("{TOOL_CALL_FAILED_PREFIX}missing 'changes_json' argument"),
             },
+            "search_codebase" => match arguments.get("query").and_then(Value::as_str) {
+                Some(query) => {
+                    // `limit: int = 5` — absent/invalid falls back to the Python
+                    // default exactly like the `@tool` signature does.
+                    let limit = arguments.get("limit").and_then(Value::as_i64).unwrap_or(5);
+                    self.search_codebase(query, limit).await
+                }
+                None => format!("{TOOL_CALL_FAILED_PREFIX}missing 'query' argument"),
+            },
+            "get_code_context" => match arguments.get("source").and_then(Value::as_str) {
+                Some(source) => {
+                    // `chunk_index: int = 0` (a REAL 0, not "missing").
+                    let chunk_index = arguments.get("chunk_index").and_then(Value::as_i64).unwrap_or(0);
+                    self.get_code_context(source, chunk_index)
+                }
+                None => format!("{TOOL_CALL_FAILED_PREFIX}missing 'source' argument"),
+            },
             other => format!("{TOOL_NOT_FOUND_PREFIX}{other}"),
         }
     }
@@ -516,6 +535,36 @@ impl Agent {
         serialized.chars().take(self.settings.max_response_length).collect()
     }
 
+    /// `search_codebase` (parity: `agent.py::search_codebase`) — stage 1 of
+    /// codebase RAG. Ranks the annotated object-detection source against the
+    /// query and hands back the top `limit` hit summaries. What the model
+    /// reads back (`codebase::search_code` already returns the hit objects):
+    /// * search error   → `{"ok": false, "error": …}` (compact)
+    /// * zero hits      → `No code sections found for: {query}` (plain)
+    /// * hits           → `{"ok": true, "results": […]}` (pretty, indent=2)
+    pub async fn search_codebase(&self, query: &str, limit: i64) -> String {
+        match crate::core::codebase::search_code(&self.settings, query, limit).await {
+            Err(err) => tool_error(&err.to_string()),
+            Ok(hits) if hits.is_empty() => format!("No code sections found for: {query}"),
+            Ok(hits) => {
+                // `json.dumps({"ok": True, "results": hits}, ensure_ascii=False, indent=2)`.
+                serde_json::to_string_pretty(&json!({ "ok": true, "results": hits }))
+                    .expect("built-in JSON values serialize")
+            }
+        }
+    }
+
+    /// `get_code_context` (parity: `agent.py::get_code_context`) — stage 2:
+    /// the FULL code behind one stage-1 hit. Mirrors the Python wrapper —
+    /// the success path returns the raw context string (NOT JSON), while a
+    /// lookup/read failure is the compact `{"ok": false, "error": …}`.
+    pub fn get_code_context(&self, source: &str, chunk_index: i64) -> String {
+        match crate::core::codebase::get_code_context(&self.settings, source, chunk_index) {
+            Ok(ctx) => ctx,
+            Err(err) => tool_error(&err.to_string()),
+        }
+    }
+
     /// `propose_device_changes` (parity: `agent.py::propose_device_changes`)
     /// — validate a change plan and hand it back for user approval.
     ///
@@ -575,6 +624,14 @@ fn tool_payload(payload: &Value) -> String {
     serde_json::to_string(payload).expect("built-in JSON values serialize")
 }
 
+/// The shared `{"ok": false, "error": …}` shape — `agent.py` writes the same
+/// compact `json.dumps({"ok": False, "error": str(exc)})` from every @tool's
+/// `except CodebaseError` / `except` branch, so the codebase + device tools
+/// all hand the model a parseable error rather than a bare exception.
+fn tool_error(error: &str) -> String {
+    tool_payload(&json!({ "ok": false, "error": error }))
+}
+
 /// `sorted(groups.items(), key=…)` ordering, see `investigate_device`.
 fn group_key_order(a: &str, b: &str) -> std::cmp::Ordering {
     let (a_digit, b_digit) = (is_group_digit(a), is_group_digit(b));
@@ -624,6 +681,72 @@ fn evaluator_tool_schema() -> Value {
                     }
                 },
                 "required": ["language"]
+            }
+        }
+    })
+}
+
+/// `search_codebase` tool schema — the model-visible argument surface is
+/// exactly `query` + `limit` (parity with its `@tool` signature). No index
+/// path, endpoint, or embedding model is ever leaked into a tool argument.
+#[must_use]
+pub fn search_codebase_schema() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": "search_codebase",
+            "description": "Search the annotated object-detection source code by meaning (stage 1). \
+                Takes a natural-language or keyword question about the code and returns \
+                the top matching code sections, each with: source (file path), \
+                chunk_index, and a short snippet. If you need the full implementation, \
+                call get_code_context with the same source + chunk_index (stage 2).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "A question or keywords about the code, e.g. 'how are detection jobs queued'."
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "How many matching sections to return. Defaults to 5."
+                    }
+                },
+                "required": ["query"]
+            }
+        }
+    })
+}
+
+/// `get_code_context` tool schema — `source` + `chunk_index` (both exactly as
+/// `search_codebase` returned them). This is the model's contract for the
+/// two-stage pattern; the default `chunk_index` is 0 (a real offset, not
+/// "missing").
+#[must_use]
+pub fn get_code_context_schema() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": "get_code_context",
+            "description": "Read the FULL code behind one search_codebase result (stage 2). \
+                Returns the complete function/class enclosing the matched chunk (or a \
+                character window when the chunk is not inside a def), instead of only \
+                the short snippet. Pass back the source + chunk_index exactly as \
+                search_codebase returned them.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "source": {
+                        "type": "string",
+                        "description": "The source path from a search_codebase result, e.g. 'object_detection/worker.py'."
+                    },
+                    "chunk_index": {
+                        "type": "integer",
+                        "description": "The chunk_index from the same search_codebase result. Defaults to 0."
+                    }
+                },
+                "required": ["source"]
             }
         }
     })
@@ -1064,12 +1187,13 @@ mod tests {
         assert!(system_prompt.contains("Always answer in German."));
         assert!(body["messages"][1]["content"].as_str().unwrap().ends_with("Wie richte ich MQTT ein?"));
 
-        // All four tools exposed; model-visible args limited to
-        // query+limit / url / command_id / changes_json — no wiki endpoints,
-        // and (Step 2) no device URL or credentials leaked into the schema (§4.3).
+        // All six tools exposed; model-visible args limited to
+        // query+limit / url / query+limit / source+chunk_index / command_id /
+        // changes_json — no wiki endpoints, no index path, and (Step 2) no
+        // device URL or credentials leaked into the schema (§4.3).
         let tools = body["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
-        assert_eq!(names, vec!["search_instar_wiki", "scrape_wiki_page", "investigate_device", "propose_device_changes"]);
+        assert_eq!(names, vec!["search_instar_wiki", "scrape_wiki_page", "search_codebase", "get_code_context", "investigate_device", "propose_device_changes"]);
         let wire = serde_json::to_string(body).unwrap();
         assert!(!wire.contains("search.instar.wiki"));
 
@@ -1189,6 +1313,146 @@ mod tests {
             .expect("a tool message exists");
         assert_eq!(tool_msg.text(), SCRAPE_REFUSAL);
         assert_eq!(tool_msg.tool_call_id.as_deref(), Some("call_4"));
+    }
+
+    /// (e) two-stage codebase RAG — `search_codebase` → `get_code_context`
+    /// with the SAME `source` + `chunk_index` → the final answer cites the
+    /// file it read. This is the system-prompt rule made executable. It
+    /// proves the wired tools hand the model exactly what the Python wrappers
+    /// do: a pretty `{"ok": true, "results": […]}` from stage 1, then the
+    /// RAW (non-JSON) full-function text from stage 2.
+    #[tokio::test]
+    async fn run_loop_two_stage_codebase_search_then_context() {
+        use crate::core::codebase::{Enclosing, INDEX_FILENAME};
+
+        let server = MockServer::start().await;
+        let tmp = std::env::temp_dir().join("cb_two_stage");
+        let _ = std::fs::remove_dir_all(&tmp);
+        let assets = tmp.join("assets");
+        std::fs::create_dir_all(&assets).unwrap();
+        // docstring@1, CONSTANT@3, blank@4, blank@5 → top_function@6..9.
+        let worker = assets.join("worker.py");
+        let source = r#""""Module docstring."""
+
+CONSTANT = 42
+
+
+def top_function(x):
+    if x:
+        return x + 1
+    return 0
+"#;
+        std::fs::write(&worker, source).unwrap();
+        let offset = source.find("return x + 1").unwrap();
+
+        // Embeddings endpoint: the query vector is exactly aligned with chunk0
+        // (cosine 1.0), so the single chunk tops the ranking.
+        Mock::given(method("POST"))
+            .and(path("/v1/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "object": "list",
+                "data": [{"object": "embedding", "index": 0, "embedding": [1.0, 0.0, 0.0, 0.0]}]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        // Stage 1 decision → stage 2 decision → final answer. Same matchers on
+        // the chat path; each single-use mock is consumed in turn (wiremock
+        // serves first-mounted first when they share matchers).
+        mock_tool_decision(
+            &server,
+            "search_codebase",
+            "call_c1",
+            &[r#"{"query": "how are results queued", "limit": 1}"#],
+        )
+        .await;
+        mock_tool_decision(
+            &server,
+            "get_code_context",
+            "call_c2",
+            &[r#"{"source": "worker.py", "chunk_index": 3}"#],
+        )
+        .await;
+        mock_text_answer(&server, &["It is defined in worker.py (top_function)."]).await;
+
+        // The index artifact: one chunk whose span is precomputed (as the
+        // Python export writes it), pointing at the on-disk worker.py.
+        let db_dir = tmp.join("db");
+        std::fs::create_dir_all(&db_dir).unwrap();
+        let chunk = json!({
+            "source": "worker.py",
+            "absolute_path": worker.to_string_lossy(),
+            "language": "python",
+            "chunk_index": 3,
+            "start_index": offset,
+            "enclosing": serde_json::to_value(
+                Enclosing {
+                    kind: "FunctionDef".into(),
+                    name: "top_function".into(),
+                    start_line: 6,
+                    end_line: 9,
+                },
+            )
+            .unwrap(),
+            "snippet": "def top_function(x): ..."
+        });
+        let index = json!({ "format": "instar.codeindex", "dim": 4, "chunks": [chunk], "vectors": [[1.0, 0.0, 0.0, 0.0]] });
+        std::fs::write(db_dir.join(INDEX_FILENAME), serde_json::to_string(&index).unwrap()).unwrap();
+
+        let mut settings = Settings::testing();
+        settings.codebase.db_dir = db_dir;
+        settings.codebase.assets_dir = assets;
+        settings.codebase.embedding_base_url = format!("{}/v1", server.uri());
+
+        let agent = Agent::with_settings(client_for(&server), settings);
+        let mut state = AgentState::new("How does the queue work?");
+        state.german = false;
+        let mut sink = VecSink::default();
+        let full = agent.run_loop(&mut state, &mut sink).await.expect("loop finished");
+
+        // Two tool-decision cues (the search, then the context read) + answer.
+        assert_eq!(
+            sink.events,
+            vec![
+                Ev::Status { code: StatusKind::Search },
+                Ev::Status { code: StatusKind::Search },
+                Ev::Token { text: "It is defined in worker.py (top_function).".into() },
+            ]
+        );
+        assert_eq!(full, "It is defined in worker.py (top_function).");
+
+        // Transcript: user → search call → search result → context call →
+        // context result → final answer (which cites the file it read).
+        let roles: Vec<String> = state.messages.iter().map(|m| format!("{:?}", m.role)).collect();
+        assert_eq!(roles, vec!["User", "Assistant", "Tool", "Assistant", "Tool", "Assistant"]);
+
+        // Stage 1 hand-back: parseable JSON, ok:true, one hit echoing back the
+        // exact source + chunk_index the model is supposed to pass unchanged.
+        let search_result = &state.messages[2];
+        assert_eq!(search_result.name.as_deref(), Some("search_codebase"));
+        let search_payload = serde_json::from_str::<Value>(search_result.text()).expect("stage-1 is JSON");
+        assert_eq!(search_payload["ok"], json!(true));
+        let results = search_payload["results"].as_array().expect("a results list").clone();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["source"], json!("worker.py"));
+        assert_eq!(results[0]["chunk_index"], json!(3));
+
+        // Stage 2 hand-back: the RAW full-function text (NOT JSON), naming the
+        // file + the enclosing function and carrying its body.
+        let ctx_result = &state.messages[4];
+        assert_eq!(ctx_result.name.as_deref(), Some("get_code_context"));
+        let ctx_text = ctx_result.text().to_owned();
+        assert!(ctx_text.contains("FunctionDef: top_function"), "got: {ctx_text}");
+        assert!(ctx_text.contains("worker.py"), "got: {ctx_text}");
+        assert!(ctx_text.contains("def top_function(x):"), "got: {ctx_text}");
+        assert!(ctx_text.contains("return x + 1"), "got: {ctx_text}");
+
+        // The final answer cites the file the model actually read.
+        assert!(state.messages[5].text().contains("worker.py"));
+
+        // Exactly one embeddings call (stage 1 only) + three chat steps.
+        assert_eq!(server.received_requests().await.unwrap_or_default().len(), 4);
     }
 
     /// (d) tool error keeps the loop alive: "No wiki pages found for: …" is
@@ -1566,7 +1830,7 @@ mod tests {
             .iter()
             .map(|t| t["function"]["name"].as_str().unwrap().to_owned())
             .collect();
-        assert_eq!(names, vec!["search_instar_wiki", "scrape_wiki_page", "investigate_device", "propose_device_changes"]);
+        assert_eq!(names, vec!["search_instar_wiki", "scrape_wiki_page", "search_codebase", "get_code_context", "investigate_device", "propose_device_changes"]);
 
         // The system prompt steers the model into the camera rules + registry.
         let system_prompt = body["messages"][0]["content"].as_str().unwrap();

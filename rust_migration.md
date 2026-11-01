@@ -923,7 +923,7 @@ codebase); `cargo clippy --lib` clean for `codebase.rs` (pre-existing lints in
 other files untouched); `cargo build --examples` clean; `npm test` 12/12 +
 `npm run build` clean; Python parity trio 93 passed / 1 skipped.
 
-#### Step 2 — Tool wiring + two-step turn + live A/B ⬜
+#### Step 2 — Tool wiring + two-step turn + live A/B ✅
 
 `core/agent.rs`: register `search_codebase(query, limit=5)` and
 `get_code_context(source, chunk_index=0)` branches + the model-visible
@@ -938,6 +938,37 @@ hit. Transcript saved under `tests/` for the record.
 
 *Exit criteria:* suite green + A/B transcript saved → plan + report updated
 → commit.
+
+Done 2026-11-02 (HKT).
+- `core/agent.rs`: two dispatch arms (`search_codebase` → `query` + `limit`,
+  default 5; `get_code_context` → `source` + `chunk_index`, default 0) and two
+  Agent methods — `search_codebase` (async; error → compact `{"ok": false,
+  "error": …}` via the new `tool_error` helper, no hits → `No code sections
+  found for: {query}`, hits → pretty `{"ok": true, "results": […]}`) and
+  `get_code_context` (sync; ok → the RAW context string, not JSON; error →
+  compact `{"ok": false, …}`) — plus `search_codebase_schema()` /
+  `get_code_context_schema()` with the exact Python argument names. The tool
+  array is now the six Python-order tools; both tool-name asserts updated.
+- Scripted-LLM turn test `run_loop_two_stage_codebase_search_then_context`:
+  `search_codebase` → `get_code_context` (same `source` + `chunk_index`) → a
+  final answer that cites `worker.py`. Asserts the six-message transcript, the
+  stage-1 pretty JSON echoing `source` + `chunk_index`, the stage-2 raw
+  full-function text (not JSON), and exactly one embeddings call.
+- Live A/B (Ollama `qwen3-embedding:0.6b`, same local artifacts): Python reads
+  Chroma, Rust reads `code_index.json`; both slice the same on-disk file via
+  the same stored span. `tests/run_codebase_ab.sh` diffs the deterministic layer
+  for the query *"how are object detection events queued and processed by the
+  worker"* → **stage-1 top-k IDENTICAL** and **stage-2 top function IDENTICAL**
+  (8343 bytes, `# Full block (ClassDef: EventDetector) in start_watchdog.py`).
+  Both halves also record one full turn (`stream_query` / `run_stream`) into
+  `tests/ab_codebase_transcript.md` (record-only, not asserted).
+
+Exit evidence (2026-11-02, HKT): `cargo test --lib` 117/117 (was 116; +1
+two-step turn test); `cargo clippy --lib` clean for new `agent.rs` code (the
+3 pre-existing `if`-collapse lints untouched); `cargo build --examples` clean;
+`npm test` 12/12 + `npm run build` clean; Python parity trio 93 passed / 1
+skipped. Live A/B: `top-k` and `top-function` `diff` both empty (byte-identical
+8343-byte top block) → `LIVE_AB_PARITY: PASS`.
 
 #### Step 3 — Close: report + docs + gate ⬜
 
