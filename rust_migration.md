@@ -790,7 +790,7 @@ Exit evidence (2026-10-31, HKT): cargo test 106/106 (104 baseline + 2 new
 E2E), `cargo build` clean; npm test 12/12 + `npm run build` clean
 (unchanged); Python parity trio 93 passed / 1 skipped (untouched spec).
 
-#### Step 7 — Close: live check (camera permitting) + report + gate ⬜
+#### Step 7 — Close: live check (camera permitting) + report + gate ✅
 
 Live check against the real camera (same as the Python app): investigate →
 propose → panel → approve → verified report; then reject a fresh plan →
@@ -800,6 +800,47 @@ Step-6 wiremock suite is the exit criterion and the live check is recorded
 as deferred with the reason — same treatment as the reference suite.**
 Finish the Phase 8 sections of `rust_migration_report.md` (issues + time per
 step), tick the Phase 8 lines of the acceptance checklist (§8), commit.
+
+Done 2026-11-01. The camera **was** reachable, so the deferred path was not
+taken — the live check ran in full against the real device (`192.168.2.224`):
+
+- Confirmed the camera is live: a bare `socket.create_connection` probe
+  succeeds, and the Python `test_live_camera_read_only` skip is a red
+  herring — it skips because the test's own `os.environ.setdefault` defaults
+  `INSTAR_DEVICE_URL` to `http://127.0.0.1:9` for bare-clone runs, so its
+  probe targets the discard port, not the real camera. Rust `Settings::load`
+  reads the real `.env` and connects fine.
+- Added two manual (non-`cargo test`) examples in the Tauri crate:
+  - `examples/live_camera.rs` — read-only GET of `odattr` + `mdattr`
+    (the Rust twin of `test_live_camera_read_only`), prints the raw body.
+  - `examples/live_camera_flow.rs` — the full approval flow against the
+    real device: read BEFORE → park the reference area-1 plan
+    (`enable=1`, a net-zero write on this camera) through the production
+    `approvals::resolve` → `execute_plan` → verified report → read AFTER
+    (state unchanged, net-zero verified) → park a FRESH plan →
+    `resolve("reject")` (no report, nothing executed) → read AFTER
+    (state unchanged, no write on the reject path). Exits non-zero with a
+    distinct code per failure mode.
+  - Live run output: approve report
+    `{"ok": true, "results": [{"command": "mdattr/1", "applied": true}],
+    "verification": {"mdattr/1": {"verified": true, "expected":
+    {"enable": "1"}, "got": {"enable": "1"}}}, "executed_at": …}`, then
+    "AFTER APPROVE: state unchanged (net-zero write verified)" and
+    "AFTER REJECT: state unchanged (no write on the reject path)",
+    `LIVE_FLOW_OK`.
+  - First live run surfaced and confirmed a real parity gate: a plan with
+    **no usable `created_at`** resolves `rejected` and is never executed —
+    matching Python `approval_node`'s type-check (approvals.rs:172–175).
+    The flow's payloads now carry `created_at` (as production's
+    `propose_device_changes` always stamps one).
+- Phase 8 acceptance lines ticked (§8): zero-`set*`-before / one-verified
+  write-after, reject/wrong-id/expire-never-write, and `ApprovalPanel`
+  localised + composer/buttons lock.
+
+Exit evidence (2026-11-01, HKT): `cargo build --examples` clean;
+`cargo test --lib` 106/106; `npm test` 12/12 + `npm run build` clean;
+Python parity trio 93 passed / 1 skipped; live approval flow verified green
+against the real camera. **Phase 8 complete.**
 
 ### Phase 9 — Codebase RAG tools (object-detection source search)
 
@@ -977,12 +1018,12 @@ The Rust/Tauri app is "done" when, with Ollama running:
       + one live A/B transcript all green.
 - [ ] `tauri build` produces an installable bundle for the target platform
       that runs without Node/Python installed.
-- [ ] Camera writes only ever happen through the approval flow: wiremock
+- [x] Camera writes only ever happen through the approval flow: wiremock
       shows **zero** `set*` requests before an Approve and exactly **one**
       merged full-field write after; the write is read back and verified.
-- [ ] Rejecting, approving a wrong `plan_id`, or letting a plan expire
+- [x] Rejecting, approving a wrong `plan_id`, or letting a plan expire
       never writes; the failure is surfaced in the final answer.
-- [ ] `ApprovalPanel` shows the plan, localised strings, and disables the
+- [x] `ApprovalPanel` shows the plan, localised strings, and disables the
       composer + decision buttons while a resume is in flight.
 - [ ] README documents build, run, and test for the Rust app — including
       the `.env` camera/LLM setup.

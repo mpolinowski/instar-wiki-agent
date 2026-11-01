@@ -1317,3 +1317,85 @@ session ends, so the next session resumes from a file, not from memory.*
   That's the honest reading of the exit criterion — "zero-writes-before /
   single-write-after" measured across the flow, not at one function's
   boundary.
+
+### Step 7 — Close: live check (camera permitting) + report + gate ✅ DONE 2026-11-01
+
+- **Delivered**
+  - **The live check ran — the deferred path was not needed.** The camera
+    (`192.168.2.224`) is reachable from this box: a bare TCP probe connects in
+    well under its 2 s budget. The confusing part was that Python's
+    `test_live_camera_read_only` *still skipped* — it isn't a network failure.
+    That test's module header does `os.environ.setdefault("INSTAR_DEVICE_URL",
+    "http://127.0.0.1:9")` (so a bare clone has a defined-but-dead device), and
+    `setdefault` runs at import before `load_dotenv`, so its reachability probe
+    targets the discard port → graceful skip. A standalone probe against the
+    real IP connects fine, so the camera is live and the Rust client reaches
+    it.
+  - `examples/live_camera.rs` (manual, not in `cargo test`) — the Rust twin of
+    `test_live_camera_read_only`: one real GET of `odattr` and one of `mdattr`,
+    raw bodies printed, clean non-zero exits for settings / no-camera /
+    read-failure. Read-only by construction (it never touches `execute_plan`).
+  - `examples/live_camera_flow.rs` (manual, not in `cargo test`) — the full
+    approval flow against the real device, in the production path: read BEFORE
+    baseline → park the reference area-1 plan (`enable=1`, chosen because area
+    1 is already enabled at s=69, so the write is net-zero and fully reversible)
+    **through the real `approvals::park` + `approvals::resolve`** (not a direct
+    `execute_plan` call) → `execute_plan` → verified report → read AFTER (diffed
+    against BEFORE, must be unchanged) → park a fresh plan →
+    `resolve("reject")` (asserts no report, nothing executed) → read AFTER
+    (diffed, must be unchanged). Each failure mode has a distinct exit code so
+    a re-run pinpoints exactly which invariant broke.
+  - **Live run result:** approved-plan report
+    `{"ok": true, "results": [{"command": "mdattr/1", "applied": true}],
+    "verification": {"mdattr/1": {"verified": true, "expected":
+    {"enable": "1"}, "got": {"enable": "1"}}}, "executed_at": 1793491680.18…}`;
+    "AFTER APPROVE: state unchanged (net-zero write verified)"; "AFTER REJECT:
+    state unchanged (no write on the reject path)"; `LIVE_FLOW_OK`.
+  - **Genuine finding from the first live run:** a plan with **no usable
+    `created_at`** resolves `rejected` and is never executed
+    (approvals.rs:172–175 `(None, _) => ("rejected", false)`) — this is the
+    intended parity with Python's `approval_node` type-check, and the live run
+    was the first to exercise it out-of-test. The flow's payloads now stamp
+    `created_at`, as production's `propose_device_changes` always does. This is
+    documented rather than "fixed", because it is the correct, tested
+    behaviour.
+  - **Phase 8 closed out:** the three Phase-8 lines of the §8 acceptance
+    checklist are ticked (zero-`set*`-before / one-verified-write-after;
+    reject/wrong-id/expire never write; `ApprovalPanel` localised +
+    composer/buttons lock). The remaining §8 lines (EN/DE A/B transcript,
+    installable `tauri build` bundle, README) belong to the whole-app
+    definition-of-done and other phases, not Phase 8, and are left un-ticked.
+- **Green gate**
+  - `cargo build --examples`: clean (both new examples compile warning-free).
+  - `cargo test --lib`: 106/106 (unchanged — the check is the live run, not a
+    new unit test).
+  - `npm test`: 12 passed; `npm run build`: clean (frontend untouched).
+  - Python parity trio: 93 passed, 1 skipped (the live-camera test).
+  - **Live device check: green** — read + one verified write + verified-unchanged
+    reject path, all against the real camera.
+- **Issues + time**
+  1. **The "camera unreachable" signal was misleading.** Python's live test
+     skips even though the camera is up, because its `setdefault` defaults the
+     URL to `127.0.0.1:9` for bare-clone determinism and that wins over the
+     real `.env`. I confirmed liveness with an independent probe before deciding
+     to run the live flow, rather than trusting the skip to mean "no camera".
+  2. **First live run hit the `created_at` parity gate** (approve resolved to
+     `rejected`). Good news: it proved the gate works against a real device and
+     it's the correct parity behaviour. I made the flow's payloads carry a
+     timestamp instead of weakening the gate.
+  3. **Chose a net-zero write deliberately.** The one real write this check
+     performs reapplies area 1's already-current `enable=1`, so the after-read is
+     guaranteed to equal the before-read even though a merged full-field write
+     genuinely happened and was verified. That keeps the live check reversible
+     while still exercising `execute_plan` → verify → reject exactly as the app
+     does.
+  4. **Time taken:** 2026-11-01 ~06:30 → ~08:20 HKT (≈ 2 h active, incl. the
+     two live runs, the gate-finding, two examples, docs, and gate trio).
+- **Difficulty read:** the code was the easy part — the interesting engineering
+  was *proving the live path without a fixture* and doing it **reversibly**.
+  The two live examples are the reusable artifact: they turn "run the approval
+  flow on my camera" into `cargo run --example live_camera_flow`, and the
+  distinct exit codes make any future regression on real hardware point at the
+  exact invariant that moved. The `created_at` finding was a bonus: a parity
+  edge that is correct-by-construction and was only ever reachable by speaking
+  to a real device.
