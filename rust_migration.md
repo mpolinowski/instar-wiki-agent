@@ -864,7 +864,7 @@ plus `ok`) and `get_code_context(source, chunk_index)` (stage 2, "slow but
 complete" — the FULL enclosing function/class or a character-window
 fallback, capped at 12k chars).
 
-#### Step 1 — `core/codebase.rs` (load, embed, rank, context) ⬜
+#### Step 1 — `core/codebase.rs` (load, embed, rank, context) ✅
 
 - `search_code(query, limit)` — embeds the query via the Ollama embeddings
   endpoint (small addition to `LlmClient`; same server via `LLM_BASE_URL`,
@@ -898,6 +898,30 @@ chunk for the pair / embeddings endpoint down — each yields the matching
 readable tool error, the turn still terminates with `error`, never a panic);
 span-slice + window tests mirror `tests/test_codebase.py` — `enclosing_*`
 and the `get_code_context` cluster ✓ → plan + report updated → commit.
+
+Done 2026-11-02 (HKT).
+- `LlmClient::embed(input) -> Result<Vec<f32>, LlmError>` added (llm.rs):
+  `POST {base}/embeddings` with `{model, input}`, parses `data[0].embedding`,
+  same `Unreachable`/`Api` error mapping as `complete` (a bad body or a
+  connection refusal is a typed error, never a panic).
+- `core/codebase.rs` (new, registered in `core/mod.rs`): `load_index` (reads
+  `CODE_DB_DIR/code_index.json`, the static artifact — no Chroma/SQLite),
+  `search_code` (k≥1 gate → embed → hand-rolled cosine over the parallel
+  `chunks[]`/`vectors[]` → top-k `{source, chunk_index, start_index, snippet}`),
+  and `get_code_context` (stored `enclosing` span sliced from the on-disk file,
+  a null span → the ±800-char window, a null offset → the 12k module header,
+  all capped at 12,000 chars with `# ... [truncated]`). Character (code point)
+  slicing throughout, matching Python's `str` indexing. All four Python error
+  strings reproduced exactly. No AST port, no `ndarray`.
+- 10 new tests mirror `tests/test_codebase.py`: the no-crash matrix (limit<1,
+  missing index, missing chunk, missing source file, embeddings endpoint down)
+  plus the `enclosing`/window/offset-zero/offset-missing span cluster, and a
+  wiremock-embedded cosine-ranking test confirming hit shape + ordering.
+
+Exit evidence (2026-11-02, HKT): `cargo test --lib` 116/116 (was 106; +10
+codebase); `cargo clippy --lib` clean for `codebase.rs` (pre-existing lints in
+other files untouched); `cargo build --examples` clean; `npm test` 12/12 +
+`npm run build` clean; Python parity trio 93 passed / 1 skipped.
 
 #### Step 2 — Tool wiring + two-step turn + live A/B ⬜
 

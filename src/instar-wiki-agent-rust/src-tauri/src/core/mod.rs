@@ -8,6 +8,7 @@
 pub mod agent;
 pub mod approvals;
 pub mod camera;
+pub mod codebase;
 pub mod commands;
 pub mod config;
 pub mod events;

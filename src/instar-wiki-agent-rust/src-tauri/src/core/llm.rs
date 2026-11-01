@@ -197,6 +197,40 @@ impl LlmClient {
         Ok(CompleteResult { content, tool_calls })
     }
 
+    /// OpenAI-compatible embeddings — the codebase RAG query vector (parity:
+    /// `codebase.py`'s `OpenAIEmbeddings`). Returns `data[0].embedding`; a
+    /// malformed or empty body is a typed `Api` error, never a panic.
+    pub async fn embed(&self, input: impl Into<String>) -> Result<Vec<f32>, LlmError> {
+        let body = serde_json::json!({ "model": self.model, "input": input.into() });
+        let url = format!("{}/embeddings", self.base_url.trim_end_matches('/'));
+        let resp = self
+            .http
+            .post(url)
+            .bearer_auth(API_KEY)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| LlmError::Unreachable { base_url: self.base_url.clone(), reason: e.to_string() })?;
+        let status = resp.status();
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(LlmError::Api { status: status.as_u16(), body });
+        }
+        let parsed: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| LlmError::Api { status: 200, body: e.to_string() })?;
+        let arr = parsed
+            .pointer("/data/0/embedding")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| LlmError::Api { status: 200, body: "missing data[0].embedding".into() })?;
+        let vec: Vec<f32> = arr.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect();
+        if vec.is_empty() {
+            return Err(LlmError::Api { status: 200, body: "empty embedding vector".into() });
+        }
+        Ok(vec)
+    }
+
     /// Streaming completion (SSE) — the agent step. Returns an async stream
     /// of parsed `data:` payloads; `[DONE]` ends the stream.
     pub async fn stream(

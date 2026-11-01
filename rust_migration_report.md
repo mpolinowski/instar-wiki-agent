@@ -1399,3 +1399,73 @@ session ends, so the next session resumes from a file, not from memory.*
   exact invariant that moved. The `created_at` finding was a bonus: a parity
   edge that is correct-by-construction and was only ever reachable by speaking
   to a real device.
+
+### Phase 9 — Codebase RAG tools
+
+### Step 1 — `core/codebase.rs` (load, embed, rank, context) ✅ DONE 2026-11-02
+
+- **Delivered**
+  - `LlmClient::embed(input)` (llm.rs): the single missing piece for the RAG
+    layer. `POST {LLM_BASE_URL}/embeddings` with the OpenAI body
+    `{model, input}`, reads `data[0].embedding`, and reuses `complete`'s exact
+    `Unreachable` / `Api` error mapping — so a dead Ollama or a shaped-wrong
+    body is a typed, readable error, never a panic (parity with the Phase-4
+    LLM-error UX).
+  - `core/codebase.rs`, the Tauri-free port of `instar_wiki_agent/codebase.py`:
+    - `load_index` — reads the **static artifact**
+      `CODE_DB_DIR/code_index.json` (the `instar.codeindex` v1 file with
+      `chunks[]` + parallel `vectors[]`). No Chroma, no SQLite, no HNSW.
+      A missing file yields the exact Python
+      `"Codebase index not found at {dir}. Build it with `python
+      scripts/build_code_db.py` (needs Ollama with the model '{model}')."`
+    - `search_code` — the `k < 1 → "limit must be >= 1, got {k}"` gate first,
+      then embed the query, then a hand-rolled cosine over the in-memory
+      vectors (~621 × 1024-f) and return the top-k
+      `{source, chunk_index, start_index, snippet}`. Deliberately **no
+      `ndarray`** — the dot product is a loop.
+    - `get_code_context` — resolves the file (stored `absolute_path` first,
+      then `CODE_ASSETS_DIR/source`), then emits one of three shapes, each an
+      exact port of the Python:
+      * stored `enclosing` span → `lines[start_line-1..end_line]` under the
+        `# Full block ({kind}: {name}) in {file}` header (the span is
+        precomputed into the artifact by the same `enclosing_span` code the
+        Python runtime runs — so **no AST was ported**);
+      * null span → the `±800` character window under `# Context window around
+        offset {n} in {file}`;
+      * null offset → the `# First 12000 chars of {file} (chunk offset not
+        available)` module header.
+    Every body is capped at 12,000 **characters** (never bytes) with
+    `# ... [truncated]`, mirroring Python's `str` indexing.
+  - 10 new tests, mirroring `tests/test_codebase.py`:
+    the no-crash matrix (limit<1, missing index, missing chunk, missing source
+    file, embeddings endpoint down) and the span/window/offset-zero/offset-
+    missing cluster, plus a wiremock-backed cosine-ranking test that pins the
+    hit **shape** and the **ordering** (fully-aligned chunk tops a
+    half-aligned one, which tops an orthogonal one).
+- **Green gate**
+  - `cargo test --lib`: **116/116** (was 106; +10 codebase).
+  - `cargo clippy --lib`: zero lints in `codebase.rs`; pre-existing lints in
+    `agent.rs` / `commands.rs` etc. left untouched (out of scope this step).
+  - `cargo build --examples`: clean.
+  - `npm test`: 12/12; `npm run build`: clean (frontend untouched).
+  - Python parity trio: 93 passed, 1 skipped (the live-camera test).
+- **Issues + time**
+  1. **`search_code` is async** (it embeds over the network) while
+     `get_code_context` is sync (pure disk). That asymmetry is intentional and
+     matches the Python split (network in `search_code`, file reads in
+     `get_code_context`); the two sync tests that touch the async path are
+     `#[tokio::test]` so `.await` is explicit.
+  2. **A pre-existing `unused_mut` warning in an Phase-8 `agent.rs` test
+     surfaced in the build output.** I did not touch it — it's unrelated to
+     this step and I don't want to muddy the diff with another phase's test
+     cleanup. Flagging it so it isn't lost.
+  3. **Time taken:** 2026-11-02 ~01:00 → ~01:25 HKT (≈ 25 min: one embedded
+     method, one focused module, ten tests, three gates, docs).
+- **Difficulty read:** small surface, real parity surface. The trap was treating
+  this as "string slicing" — it's really **three different code shapes** chosen
+  by a two-field tuple (`start_index` × `enclosing`), and each one has a
+  different header, a different slice basis (bytes-vs-chars, line-vs-offset),
+  and a different cap. Getting all four error strings and the 12k cap
+  character-accurate was the whole job. The clean part was that the artifact
+  already carried the `enclosing` span, so the one thing that would have been
+  a real port (a Python AST) turned out to be a read.
