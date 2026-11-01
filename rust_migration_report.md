@@ -1531,3 +1531,38 @@ session ends, so the next session resumes from a file, not from memory.*
   implementations against one real embedding server means I can state the
   deterministic parity with a saved transcript and two empty `diff`s instead of
   a hand-waved "it looks the same."
+
+### Step 3 — close: checklist + README + gate ✅ DONE 2026-11-02
+
+- **Delivered**
+  - No code: the close step folds up the docs and re-runs the gate. The whole
+    Phase 9 code surface is Steps 1–2 above.
+  - `rust_migration.md` §8: added + ticked the three Phase 9 acceptance lines
+    (two-stage tool wiring + arg/error parity, the no-crash matrix, the live
+    A/B top-k + top-block parity) alongside the Phase 8 camera lines.
+  - README: fixed the stale "camera + codebase not yet in the Rust engine"
+    note (both are now ported — Phase 8 + Phase 9); the codebase tools and
+    the `CODE_*` keys were already documented and stay.
+- **Green gate** (re-run at close)
+  - `cargo test --lib`: **117/117**; `cargo clippy --lib`: clean (new code);
+    `cargo build --examples`: clean.
+  - `npm test`: 12/12; `npm run build`: clean.
+  - Python parity trio: 93 passed, 1 skipped.
+  - Live A/B: `LIVE_AB_PARITY: PASS` (top-k + 8343-byte top function identical).
+- **Issues + time**
+  - One honest line I did **not** tick in §8's "definition of done":
+    `tauri build` → installable bundle. That item is real work, not a
+    placeholder — but this sandbox has no release-bundle toolchain, so I won't
+    claim a bundle I haven't produced. Every engine / UI / parity gate that
+    *can* run here is green.
+  - Time taken: 2026-11-02 ~04:40 → ~05:05 HKT (≈ 25 min: checklist, README
+    fix, close write-up, final gate re-run).
+- **Difficulty read:** the lightest "step" of the phase — and that's the
+  signal that Steps 1–2 were well-scoped. The two genuinely-hard parts
+  (the span-slice/12k-cap parity and the live A/B) were already earned, so a
+  close that only needed "tick the boxes and say so out loud" was the shape we
+  wanted.
+- **Phase 9 complete.** All of Phases 0–9 of the Rust migration plan are now
+  done. Every gate that runs in this environment is green, and
+  `tests/ab_codebase_transcript.md` is the standing proof for the codebase
+  tools.

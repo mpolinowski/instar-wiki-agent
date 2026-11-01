@@ -49,13 +49,13 @@ Every turn drives the same hand-rolled ReAct loop as the Python reference
    - `search_instar_wiki(query, limit)` — Elasticsearch search over the wiki.
    - `scrape_wiki_page(url)` — fetch a `wiki.instar.com` page and return its
      visible text.
-The Python reference additionally implements **camera device
-   settings** ("investigate → propose → approve → verified
-   apply", fully optional — see below) and **codebase source search**
-   (two-stage RAG over the annotated object-detection code — stage 1 vector
-   search, stage 2 full-function read) on top of this; neither layer is in
-   the Rust engine yet and is planned in `rust_migration.md`, Phase 8
-   (camera) and Phase 9 (codebase search).
+The Python reference additionally implements **camera device settings**
+   ("investigate → propose → approve → verified apply", fully optional —
+   see below) and **codebase source search** (two-stage RAG over the
+   annotated object-detection code — stage 1 vector search, stage 2
+   full-function read). Both layers are now fully ported to the Rust engine —
+   Phase 8 (camera) and Phase 9 (codebase) — each closed ✅ in
+   `rust_migration.md` and verified against the Python reference.
 3. **Event stream** — the UI consumes a fixed event protocol:
    `status/thinking` first, `status/search` cues, then `token` pieces, and
    **exactly one terminal** last — `done` (whose text is the

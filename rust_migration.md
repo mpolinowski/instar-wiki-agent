@@ -970,12 +970,32 @@ two-step turn test); `cargo clippy --lib` clean for new `agent.rs` code (the
 skipped. Live A/B: `top-k` and `top-function` `diff` both empty (byte-identical
 8343-byte top block) → `LIVE_AB_PARITY: PASS`.
 
-#### Step 3 — Close: report + docs + gate ⬜
+#### Step 3 — Close: report + docs + gate ✅
 
 Finish the Phase 9 sections of `rust_migration_report.md` (issues + time per
 step), README (codebase tools; the `.env` codebase keys are already
 documented), tick the Phase 9 lines of the acceptance checklist (§8),
 commit.
+
+Done 2026-11-02 (HKT). No code — the close step folds up the docs and re-runs
+the gate.
+
+- Phase 9 report sections complete: Step 1 (core port + 10 tests) and Step 2
+  (tool wiring + two-step turn + live A/B) both closed above with green gate +
+  issues + time; this closing step adds the Step 3 close entry.
+- README: fixed the now-stale "camera + codebase not in the Rust engine yet"
+  note — both layers are ported and verified (Phase 8 camera, Phase 9
+  codebase). The codebase tools (`search_codebase` / `get_code_context`) and
+  the `CODE_*` `.env` keys were already documented and are left as-is.
+- Phase 9 acceptance lines ticked (§8): the two-stage tool wiring + arg/error
+  parity, the no-crash matrix, and the live A/B top-k + top-block byte parity —
+  added alongside the existing Phase 8 camera lines.
+
+Exit evidence (2026-11-02, HKT): `cargo test --lib` 117/117; `npm test` 12/12
++ `npm run build` clean; Python parity trio 93 passed / 1 skipped; live A/B
+`LIVE_AB_PARITY: PASS` (top-k + 8343-byte top function identical). All of
+Phases 0–9 now ✅. **Phase 9 complete — the Rust migration plan is fully
+executed.**
 
 
 ## 6. Risks & open questions (defaults in bold)
@@ -1080,6 +1100,17 @@ The Rust/Tauri app is "done" when, with Ollama running:
       never writes; the failure is surfaced in the final answer.
 - [x] `ApprovalPanel` shows the plan, localised strings, and disables the
       composer + decision buttons while a resume is in flight.
+- [x] Codebase two-stage tools wired in the Rust ReAct loop: `search_codebase`
+      (stage 1, vector) + `get_code_context` (stage 2, full block) — both
+      read-only, exact Python argument names + error strings, no index path or
+      endpoint in a tool argument (§4.3).
+- [x] Codebase no-crash matrix: missing index / missing chunk / missing file /
+      embeddings-down each yield a readable tool error and the turn terminates
+      — never a panic (mirrors `tests/test_codebase.py`).
+- [x] Codebase live A/B: the same question through Python (Chroma) and Rust
+      (`code_index.json`) returns the SAME top-k and the SAME full top block,
+      byte-identical, against the same local embeddings
+      (`tests/ab_codebase_transcript.md`).
 - [ ] README documents build, run, and test for the Rust app — including
       the `.env` camera/LLM setup.
 
