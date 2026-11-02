@@ -296,8 +296,11 @@ Effort is a rough estimate for the *core* code (not polish).
 - [x] WebKit 4.1 build path verified end-to-end (`wails build -tags webkit2_41` green, §2).
 - [x] Ollama tool-calling + wiki backends verified live (§2).
 - [x] Wails v2.17 gotchas found in source (no-op default build, `wails dev` tags, `build:tags`).
-- [ ] (optional, 5 min) run the Python app once (`uv run instar-wiki-agent`) and
-      capture 2–3 real Q/A transcripts (EN + DE) for the A/B parity tests in Phase 6.
+- [x] Reference transcripts present — reusing the Python-side captures from 2026-10-20
+      (`tests/reference_transcripts/python_en_2026-10-20.txt`,
+      `python_de_2026-10-20.txt`). They are the language-agnostic ground truth
+      for the Phase 6 A/B run; no re-run needed. On the execution day Ollama
+      re-confirmed live (v0.40.7, `qwen3.8:latest` + `qwen3-embedding:0.6b` both present).
 
 ### Phase 1 — Decisions & skeleton (~½ day)
 1. **Framework decision gate (do first).** Options: (a) hand-rolled `core/` with
@@ -416,6 +419,288 @@ Effort is a rough estimate for the *core* code (not polish).
     "reference & parity harness"; decide keep-vs-archive (keep, recommended).
     *Exit criterion: installable binary + README.*
 
+### Phase 8 — Camera settings & approval gate
+
+> **Added 2026-11-02 to match the Rust plan:** the Python codebase gained
+> INSTAR camera REST-API control (`src/instar_wiki_agent/commands.py`,
+> `camera.py`, the propose/approve/execute gate in `agent.py`) **and** moved
+> every formerly hard-coded string into the `.env` file loaded at startup
+> (`config.py` + `dotenv`). Both arrive here together, because the config
+> layer is what the camera layer needs.
+>
+> **Execution protocol (same as Rust Phase 8):** each step closes only when,
+> in order: all suites green → this file marks the step ✅ with its exit
+> evidence → `go_migration_report.md` appends the step (issues + time taken)
+> → commit. One step per context window; whatever is half-finished is
+> documented here, so the next session resumes from a file, not from memory.
+> **No phase may end without the report entry + commit.**
+
+#### Step 1 — Core camera port (registry + device I/O + env config)
+
+- Port the 20-command registry 1:1 from `commands.py` into `core/commands.go`
+  — field-spec kinds (toggle / int-range / choice / hex / polygon / 96-slot
+  schedule), `ValidateKey`, `ValidateChanges` (incl. the
+  bool-is-not-an-int, flat-carries-a-key and duplicate-key rejections),
+  `CommandReference()` and `FormatChangeLines()`. The registry is the single
+  source of truth for what may be written; the exact rejection-message suite
+  from `tests/test_camera.py` (12 parametrized rejections + happy paths) is
+  mirrored in the Go tests.
+- `core/camera.go`: `parseFlat` / `parseGroup` (line-based parsers for
+  `field="v";`, `field[1]="v";`, `field['snap']="v";`, ignoring
+  `cmd`/`response` lines); `deviceRequest` (`net/http` + `SetBasicAuth`,
+  per-request timeout, CGI-path validation `^/param\.cgi$`, plus the
+  **empty-200-body guard** — unauthenticated cameras answer `200` with an
+  empty body → hard error, never parsed as "empty state");
+  `currentState` / `readCommand` (read-only GETs); `buildWrite` (merged
+  full-field write: current state + overrides, per-key for group commands,
+  no partial writes); `executePlan` (revalidate → read current state → one
+  merged write per change → read-back → per-key verification report
+  `ok`, `results[]`, `verification[cmd/key].verified`).
+- `core/config.go` (NEW — the `.env` change from the Python side): a small
+  **stdlib-only `.env` loader** (read the file, parse `KEY=VALUE` lines,
+  ignore `#` comments and blank lines, `export ` prefix, optional quotes;
+  no dependency — `joho/godotenv` stays out of `go.mod`) called once at app
+  start **before** building the typed `Settings` — same env keys as Python
+  (`INSTAR_DEVICE_URL/USERNAME/PASSWORD`, `INSTAR_WIKI_BASE_EN/DE`,
+  `INSTAR_SEARCH_EN/DE`, `LLM_MODEL/LLM_BASE_URL[, LLM_API_KEY]`,
+  `LLM_TEMPERATURE/LLM_TOP_P`), same validation rules, same defaults
+  (`max_plan_age_seconds = 600`, `max_response_length = 10000`). At config
+  time: path/queries/credentials embedded in the device base URL are
+  rejected. The device section is **optional**: a missing `INSTAR_DEVICE_URL`
+  produces an unconfigured device — never a config error — and the app starts
+  camera-less. `.env` stays git-ignored, `.env.example` is the committed
+  reference (unchanged from the Python side).
+- New Go needs (no new modules): 12-hex `plan_id` from `crypto/rand` (like
+  Python's `uuid.uuid4().hex[:12]`), `regexp` for the validation patterns.
+- Evaluator parity hardening (landed alongside this in the Python reference —
+  the Rust plan caught it as a WIP deviation): text fallback
+  `languageFromText` (parity with Python `_language_from_text`), a dedicated
+  `EVALUATOR_TEMPERATURE = 0.0` for the classification call, joining Ollama's
+  `content`-as-array replies (parity `_content_to_text`), and after
+  `EVALUATOR_MAX_ATTEMPTS` the **exact Python `RuntimeError` message** is
+  surfaced — never a silent-English fallback.
+
+*Exit criteria:* `go test ./core/...` green — the camera/config/validator
+tests mirror `tests/test_camera.py` (the exact rejection strings are
+byte-pinned); `wails build` clean; the app still boots camera-less
+(`INSTAR_DEVICE_URL` unset → both camera tools answer `NO_CAMERA_MESSAGE`,
+the approval flow is unreachable); plan ✅ + report entry + commit.
+Known state: `executePlan` / `validateChanges` are unit-tested but
+**unreachable from the running app** — the LLM has no camera tools yet.
+Deliberate: that wiring is Steps 2–5.
+
+#### Step 2 — Read-only `investigate_device` tool
+
+- `App` gains access to loaded `Settings`; the Wails shell
+  (`app.go::StreamQuery`) loads `config.Load()` **per call** before the run
+  starts — a broken `.env` fails with a structured `Config` error (Python's
+  verbatim `get_settings()` message), never a silent default.
+- `investigateDevice(commandID)` in `core/agent.go` — the exact Python order:
+  unknown id **first** (listing the 20 sorted ids), then unconfigured camera
+  (`NO_CAMERA_MESSAGE`), then `camera.currentState` read. Group entries are
+  `{"key": k, ...fields}` with Python's `sorted()` key order (non-numeric
+  keys first alphabetical, then digits as **ascending integers** — an area
+  "2" sorts before "10", which a lexicographic sort gets backwards — pinned
+  by a dedicated test). Success payload is **rune-sliced** to
+  `settings.MaxResponseLength` (parity with Python
+  `json.dumps(payload, ensure_ascii=False)[:n]`).
+- `runTool` dispatch branch added; missing `command_id` argument →
+  `"Tool call failed: missing 'command_id' argument"`.
+  `investigateDeviceSchema()` exposes `command_id` only — the device URL and
+  credentials never leak into a model-visible tool argument (§4.4, same rule
+  as the search endpoints).
+- **System prompt becomes byte-exact with Python's `_system_prompt` up to the
+  Phase-9 codebase segment**: `BASE + " Always answer in {language}.\n" +
+  CAMERA_SYSTEM_RULES + "\n" + commandReference()`. The `CODEBASE_RULES`
+  segment (Python's tail) is deliberately **not** added yet — it names tools
+  the engine does not dispatch; it arrives with its tools in Phase 9.
+- Golden-string tests pin the base prompt, the camera rules, and the assembly
+  order against the Python source, so a word-drop in this class can never go
+  quiet again.
+
+*Exit criteria:* branch + schema + tests green; EN/DE shared prompt segment
+byte-exact with Python's `_system_prompt` (only the language line differs)
+→ plan ✅ + report entry + commit.
+Known state: `investigate_device` is callable from the model and reads; it
+has **no write path**, so it physically cannot mutate the camera.
+
+#### Step 3 — `propose_device_changes` + approval pause
+
+- `core/agent.go`: the second camera branch —
+  `proposeDeviceChanges(changesJSON)`: JSON-string array in; invalid JSON →
+  `"changes_json is not valid JSON: …"` (never a crash); then parse →
+  `validateChanges` (rejections stay model-visible errors — loop continues) →
+  build `{plan_id, changes, created_at}` (`plan_id` = 12-hex); **never
+  writes**. When a valid plan is produced the loop **pauses**: a process-wide
+  parking store (`core/approvals.go`: `park`/`take`/`peek` under a
+  `sync.Mutex`) holds the pending plan + the paused `AgentState`, and the
+  turn terminates with the new event
+  `AgentEvent{kind:"approval", plan_id, changes, expires_in_seconds}`
+  (terminal, exactly like `done`; added to `core/events.go` and the TS
+  `AgentEvent` type in the same step so the wire contract stays 1:1).
+
+*Exit criteria:* invalid-JSON / invalid-changes / awaiting-and-stored tests
+green (mirror the three propose tests in `test_camera.py`) → plan ✅ + report
+entry + commit.
+
+#### Step 4 — `resolveApproval` Wails method + server-side gates
+
+- `app.go`: bound method `ResolveApproval(planID, decision string)` —
+  **the only entry point that reaches `executePlan`** (the write path is
+  unreachable from the LLM). Server-side checks, identical to the Python
+  approval node + actor node: decision must be `approve`/`reject`; `plan_id`
+  must match the parked plan exactly; the plan must be unexpired
+  (`max_plan_age_seconds = 600`); a plan is consumed on its first decision
+  (no re-execution). Rejected / expired / wrong-id decisions produce a
+  structured failure, fed back into the agent as a ground-truth message
+  (`"Device execution result (ground truth…": <json>` shape), and the loop
+  continues to a final answer. Approve → `executePlan` (the merged
+  full-field write) → verification report into the final answer.
+- Resume reuses the paused `AgentState` via a shared `finishTurn(state,
+  emit)` — the resume run continues the same conversation with no
+  re-evaluation (parity with the Python `resume_query` continuing the
+  LangGraph checkpoint).
+- The single-run guard in `app.go` must cover a parked run AND its resume —
+  one run at a time, including across a decision.
+- `StatusKind` "executing" / "rejecting" status events for the resume cues
+  (the wire contract gains the two codes).
+
+*Exit criteria:* actor-cluster mirror tests green (no-plan / id-mismatch /
+rejected / expired / executes-and-consumes / failed-report), with the
+zero-writes invariants holding at engine level → plan ✅ + report entry +
+commit.
+
+#### Step 5 — `ApprovalPanel` UI (EN/DE) + composer lock
+
+- `ApprovalPanel` React component (mirror of Rust's, `agent.ts` transport is
+  the only Go-specific surface): plan rows (via a `formatChangeLines`
+  port in `approvalFormat.ts`), the "nothing written yet" hint, expiry
+  caption, Approve (thumbs-up, primary) / Reject (thumbs-down, secondary)
+  buttons disabled while a resume is in flight; EN/DE strings copied
+  verbatim from `main.py` (`approval_title`, `approval_hint`,
+  `approval_ready`, `approve`, `reject`, `executing`, `rejecting`,
+  `expires`). Rendered when the `approval` event arrives and while the
+  thread still holds a pending plan. Composer stays disabled until the
+  decision is made.
+
+*Exit criteria:* `npm test` scenarios green (panel appears, approve path,
+reject path, new-chat clear) → plan ✅ + report entry + commit.
+
+#### Step 6 — Invariant suite (httptest camera + scripted LLM) + optional camera
+
+Mirrors `tests/test_camera.py::test_graph_*` end-to-end (stdlib `httptest`
+instead of wiremock — same invariants):
+
+- **zero** `set*` requests hit the mock before a decision;
+- exactly **one** merged full-field write after approve (exact param set
+  asserted, e.g. `cmd=setmdattr, area=1, enable=1, rect=1, s=80, …`);
+- read-back present and `verified: true`;
+- reject / wrong `plan_id` / expired plan → zero writes + structured failure
+  surfaced in the final message;
+- flat command (`odattr`) flow through the same gate, key omitted in the
+  write;
+- empty-200-body → hard error; bad CGI path → config/build-time rejection.
+- **Optional camera** (parity with the Python change): with the device
+  section unset, both camera tools answer the single structured
+  `NO_CAMERA_MESSAGE`, the approval flow is unreachable (no proposal can
+  ever be built), and `executePlan` keeps the same guard as a last line of
+  defence. Test: the unconfigured camera never emits a request to the mock.
+
+*Exit criteria:* httptest suite green with the zero-writes-before /
+single-write-after invariants → plan ✅ + report entry + commit.
+
+#### Step 7 — Close: live check (camera permitting) + report + gate
+
+Live check against the real camera (same as the Python app): investigate →
+propose → panel → approve → verified report; then reject a fresh plan →
+camera state unchanged (read before/after). **If no camera is reachable from
+this box, the Step-6 httptest suite is the exit criterion and the live check
+is recorded as deferred with the reason.**
+Finish the Phase 8 sections of `go_migration_report.md` (issues + time per
+step), tick the Phase 8 lines of the acceptance checklist (§9), commit.
+
+*Exit criteria:* live flow green (or recorded deferred) + report complete +
+checklist ticked → **Phase 8 complete, committed.**
+
+### Phase 9 — Codebase RAG tools (object-detection source search)
+
+> **Added 2026-11-02 to match the Rust plan.** Second new Python feature:
+> read-only source search + context over the object-detection code, exposed
+> as a two-stage tool pair (vector similarity → full block).
+
+**Index format — DELETED (Python-side decision, 2026-10-25).** The
+static versioned artifact is implemented as
+`scripts/export_code_index.py` and **already generated**:
+`db/object_detection/code_index.json` — `"format": "instar.codeindex"`,
+`format_version: 1`, 621 chunks, 35 files, 1024-d vectors,
+`qwen3-embedding:0.6b`, each chunk carrying its precomputed `enclosing`
+span. The Go app loads this artifact read-only — **no SQLite / HNSW /
+Chroma in the Go side**, no index-format risk. `scripts/build_code_db.py`
+stays Python-only (it only runs when the source changes) and is deliberately
+**not** ported. Two read-only tools, the same two-stage pattern as wiki
+search → scrape: `search_codebase(query, limit)` (stage 1, vector
+similarity — returns `{source, chunk_index, start_index, snippet}` per hit,
+plus `ok`) and `get_code_context(source, chunk_index)` (stage 2 — the FULL
+enclosing function/class from the stored span or a character-window
+fallback, capped at 12k chars).
+
+#### Step 1 — `core/codebase.go` (load, embed, rank, context)
+
+- `searchCode(query, limit)` — embeds the query via the Ollama embeddings
+  endpoint (small addition to the LLM client; same server via
+  `LLM_BASE_URL`, model `CODE_EMBEDDING_MODEL`), ranks the in-memory chunks
+  by cosine — ~621 × 1024-f vectors ≈ 2.5 MB, hand-rolled dot product, **no
+  extra modules** — and returns the same JSON shape as the Python tool:
+  `{"ok": true, "results": [{source, chunk_index, start_index, snippet}]}`.
+- `getCodeContext(source, chunkIndex)` — resolves the file (stored
+  `absolute_path` first, then `CODE_ASSETS_DIR/source`), slices the
+  precomputed `enclosing` span (`lines[start_line-1..end_line]`, same header
+  format, 12k cap); a null span means the character window around
+  `start_index`. **No AST port**: the spans come from the artifact.
+  Rune (code-point) slicing throughout, matching Python's `str` indexing.
+- Identical readable error strings as Python (the four error shapes in
+  `core/codebase.py`), byte-pinned by tests.
+- Config: keys + defaults already live in `Settings` since Phase 8 Step 1
+  (`CODE_COLLECTION`, `CODE_DB_DIR`, `CODE_ASSETS_DIR`,
+  `CODE_EMBEDDING_MODEL`, `CODE_EMBEDDING_BASE_URL` → falls back to
+  `LLM_BASE_URL`). Missing index/model → the readable "not built" message
+  instead of a crash.
+
+*Exit criteria:* no-crash matrix green (index missing / file missing / no
+chunk for the pair / embeddings endpoint down — each yields the matching
+readable tool error, the turn still terminates, never a panic);
+span-slice + window tests mirror `tests/test_codebase.py` → plan ✅ + report
+entry + commit.
+
+#### Step 2 — Tool wiring + two-step turn + live A/B
+
+- `core/agent.go`: register `search_codebase(query, limit=5)` and
+  `get_code_context(source, chunk_index=0)` branches + the model-visible
+  schemas (arg names exactly as the Python tools); the tool array is the six
+  Python-order tools, prompt rule "cite the file name" from
+  `CODEBASE_RULES` now **appended** to the system prompt (byte-exact vs
+  Python, gold-pinned).
+- Scripted-LLM test: the two-step turn
+  (`search_codebase` → `get_code_context` with the same `source` +
+  `chunk_index`) runs in order and the final answer cites the file name.
+- Live A/B: the same question through `agent.py::stream_query` (Python, real
+  Ollama) and the Go engine (real Ollama — same local
+  `qwen3-embedding:0.6b`, so top-k is comparable): same top-k sources and the
+  same full function for the top hit. Transcript saved under `tests/`.
+
+*Exit criteria:* suite green + A/B transcript saved → plan ✅ + report entry
++ commit.
+
+#### Step 3 — Close: report + docs + gate
+
+Finish the Phase 9 sections of `go_migration_report.md` (issues + time per
+step), README (codebase tools; the `CODE_*` `.env` keys are already
+documented in `.env.example`), tick the Phase 9 lines of the acceptance
+checklist (§9), commit.
+
+*Exit criteria:* report complete + checklist ticked → **Phase 9 complete —
+all Go phases executed, committed.**
+
 ## 7. Risks & open questions (defaults in bold)
 
 1. **`wails dev` unusable on this machine** (gotcha 2). **Default: dev-loop A
@@ -447,11 +732,24 @@ Effort is a rough estimate for the *core* code (not polish).
 9. **Concurrency correctness**: one agent goroutine at a time (guard); window
    close cancels via context. Test the close-mid-stream path explicitly in
    Phase 4 step 15's smoke.
-10. **Config hard-coding** (model/URL/temps in code, as today): keep parity;
-    settings UI stays out of scope. The dummy API key `"ollama"` keeps request
-    payloads comparable across the A/B harness.
-11. **Secrets**: none — Ollama local, wiki APIs unauthenticated (as today).
-12. **Platform matrix**: dev + target = this Linux box (Arch/Omarchy). Windows
+10. **Config sourcing (Phase 8)** — the Python app now reads all config from
+    the environment (`.env`); the Go app must do the same (Step 1 of Phase 8,
+    stdlib-only loader) with the identical keys/validation. A settings UI is
+    explicitly out of scope. New: **camera credentials in `.env` are live
+    secrets** — `.env` stays git-ignored, `.env.example` carries only dummies;
+    the Go app must never log the password (the `Authorization` header goes
+    into transport logs easily — keep the device client's request logging at
+    warn-or-silent for the device module, and the tests must not print it).
+11. **Secrets otherwise**: none — Ollama is local, the API key is the dummy
+    string (keep the same value so request payloads compare), wiki APIs are
+    unauthenticated (as today).
+12. **Code-index format drift (Phase 9).** Chroma's SQLite + HNSW blob layout
+    is an internal format that can change between `chromadb` releases, and the
+    Go app must not have to care. **Mitigation:** default to the
+    self-describing static artifact (`db/object_detection/code_index.json`,
+    generated by `scripts/export_code_index.py`), and re-verify the snapshot
+    test whenever that script runs against a newer chromadb.
+13. **Platform matrix**: dev + target = this Linux box (Arch/Omarchy). Windows
     boilerplate dir exists in the repo; a Windows release is a `wails build`
     story elsewhere — deferred, not in scope here.
 ## 8. Dependencies to add
@@ -502,6 +800,34 @@ The Go/Wails app is "done" when, with Ollama running:
       Node/Python/Go installed (GTK3 + WebKit2GTK 4.x runtime present).
 - [ ] `README.md` documents build/run/test, including the §5 proxy notes for
       CN-network machines.
+- [ ] All runtime config comes from `.env` (loaded at startup by
+      `core/config.go`), byte-for-byte the same keys/validation/defaults as
+      Python's `config.py`; the app starts camera-less when
+      `INSTAR_DEVICE_URL` is unset (never a config error).
+- [ ] Camera writes only ever happen through the approval flow: the httptest
+      camera shows **zero** `set*` requests before an Approve and exactly
+      **one** merged full-field write after; the write is read back and
+      verified.
+- [ ] Rejecting, approving a wrong `plan_id`, or letting a plan expire never
+      writes; the failure is surfaced in the final answer.
+- [ ] `ApprovalPanel` shows the plan, localised strings, and disables the
+      composer + decision buttons while a resume is in flight.
+- [ ] The Go system prompt is **byte-exact** with Python's `_system_prompt`
+      for the active feature set (EN and DE differ only in the language line);
+      the camera and codebase tool sets carry no device URL, credentials or
+      index paths in a model-visible argument (§4.4).
+- [ ] Codebase two-stage tools wired in the Go ReAct loop: `search_codebase`
+      (stage 1, vector) + `get_code_context` (stage 2, full block) — both
+      read-only, exact Python argument names + error strings.
+- [ ] Codebase no-crash matrix: missing index / missing chunk / missing file /
+      embeddings-down each yield a readable tool error and the turn
+      terminates — never a panic (mirrors `tests/test_codebase.py`).
+- [ ] Codebase live A/B: the same question through Python (Chroma) and Go
+      (`code_index.json`) returns the SAME top-k and the SAME full top
+      block, byte-identical, against the same local embeddings.
+- [ ] **Go core tests green** (`go test ./core/...`) with the exact-camera-
+      rejection suite, the two-stage codebase turn test, and the camera
+      zero-writes-before / single-write-after invariants pinned.
 
 ## Appendix — how this track differs from `rust_migration.md`
 
