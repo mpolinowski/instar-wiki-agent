@@ -19,19 +19,24 @@ export type CueTone =
   | "error"
   | "no-response";
 
+// Native emoji / text-glyph icons — no external webfont, so these render in
+// the offline Tauri shell. Text glyphs (✓ ⚠) inherit the cue's color;
+// emoji render in their own colors. (Streamlit original names kept in the
+// comments: psychology, search, sync, block, task_alt, check, error,
+// chat_bubble.)
 const TONE_ICON: Record<CueTone, string> = {
-  thinking: "psychology",
-  search: "search",
+  thinking: "🧠",
+  search: "🔍",
   // Resume-path cues (approval decision in flight / declined) — the wording
   // is the `main.py` verbatim `executing` / `rejecting` (Step 5).
-  executing: "sync",
-  rejecting: "block",
+  executing: "🔄",
+  rejecting: "🚫",
   // The turn paused on a camera plan: steady (not shimmering), awaiting a
   // decision — Streamlit's `approval_ready` complete state.
-  approval: "task_alt",
-  thought: "check",
-  error: "error",
-  "no-response": "chat_bubble",
+  approval: "📋",
+  thought: "✓",
+  error: "⚠",
+  "no-response": "💬",
 };
 
 export interface StatusCueProps {
@@ -48,7 +53,7 @@ export function StatusCue({ tone, text }: StatusCueProps) {
         : "cue cue--done";
   return (
     <div className={cls} role="status">
-      <span className="material-symbols-rounded" aria-hidden>
+      <span className="icon" aria-hidden>
         {TONE_ICON[tone]}
       </span>
       <span className="cue-label">{text}</span>

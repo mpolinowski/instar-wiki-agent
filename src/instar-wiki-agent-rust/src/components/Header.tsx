@@ -18,8 +18,8 @@ export function Header({ strings, lang, onLangChange, onNewChat }: HeaderProps) 
     <header className="header">
       <div>
         <h1 className="header-title">
-          <span className="material-symbols-rounded" aria-hidden>
-            videocam
+          <span className="icon" aria-hidden>
+            📹
           </span>
           {strings.title}
         </h1>
@@ -28,8 +28,8 @@ export function Header({ strings, lang, onLangChange, onNewChat }: HeaderProps) 
 
       <div className="header-controls">
         <span className="seg-label">
-          <span className="material-symbols-rounded" aria-hidden>
-            translate
+          <span className="icon" aria-hidden>
+            🌐
           </span>
           {strings.interface_language}
         </span>
@@ -48,8 +48,8 @@ export function Header({ strings, lang, onLangChange, onNewChat }: HeaderProps) 
           ))}
         </div>
         <button type="button" className="btn" onClick={onNewChat}>
-          <span className="material-symbols-rounded" aria-hidden>
-            refresh
+          <span className="icon" aria-hidden>
+            ↻
           </span>
           {strings.new_chat}
         </button>

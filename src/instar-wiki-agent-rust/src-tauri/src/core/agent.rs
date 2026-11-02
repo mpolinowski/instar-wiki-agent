@@ -2006,7 +2006,7 @@ def top_function(x):
                 let q = req.url.query().unwrap_or_default();
                 if q.contains("cmd=set") {
                     g.store(true, std::sync::atomic::Ordering::SeqCst);
-                    ResponseTemplate::new(200).set_body_string(r#"response="ok";"#)
+                    ResponseTemplate::new(200).set_body_string(r#"response="200";"#)
                 } else {
                     let body = if g.load(std::sync::atomic::Ordering::SeqCst) {
                         after.clone()
@@ -2206,7 +2206,7 @@ def top_function(x):
                 let q = req.url.query().unwrap_or_default();
                 if q.contains("cmd=set") {
                     g.store(true, std::sync::atomic::Ordering::SeqCst);
-                    ResponseTemplate::new(200).set_body_string(r#"response="ok";"#)
+                    ResponseTemplate::new(200).set_body_string(r#"response="200";"#)
                 } else {
                     let body = if g.load(std::sync::atomic::Ordering::SeqCst) {
                         mdattr("1")
@@ -2431,7 +2431,7 @@ def top_function(x):
         };
         assert_eq!(status, "rejected");
         assert!(report.is_none(), "no report — nothing was executed");
-        let mut state = state.expect("the paused state continues the turn");
+        let state = state.expect("the paused state continues the turn");
 
         // The shell pushes the ground-truth report on the APPROVED path only;
         // on a reject the model just narrates the decline — no extra message

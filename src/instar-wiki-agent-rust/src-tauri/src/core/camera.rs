@@ -76,6 +76,11 @@ fn idx_str_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r##"(?m)^(?<k>[A-Za-z_]+)\['(?<l>[^']*)'\]="(?<v>[^"]*)";"##).expect("static regex"))
 }
 
+fn response_code_re() -> &'static Regex {
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| Regex::new(r##"(?m)^response="(?<code>[^"]*)";"##).expect("static regex"))
+}
+
 // ---------------------------------------------------------------------------
 // Parsers
 // ---------------------------------------------------------------------------
@@ -199,6 +204,16 @@ async fn device_request(settings: &Settings, path: &str, params: &[(String, Stri
     if body.trim().is_empty() {
         return Err("Device returned an empty response (check URL and credentials)".to_owned());
     }
+    // The camera refuses some requests with an HTTP 200 body that carries its
+    // own status line (verified live: a write it rejects answers
+    // `response="301"`). Trusting HTTP status alone reported the refusal as
+    // "applied" and the read-back silently failed — surface it as an error.
+    if let Some(caps) = response_code_re().captures(&body) {
+        let code = &caps["code"];
+        if code != "200" {
+            return Err(format!("Device rejected the request (response='{code}')"));
+        }
+    }
     Ok(body)
 }
 
@@ -223,6 +238,16 @@ pub async fn read_command(settings: &Settings, command_id: &str) -> Result<Strin
 // The single SET entry point: execute the approved plan
 // ---------------------------------------------------------------------------
 
+/// The query of one prepared write, **in wire order**.
+///
+/// Order is part of the protocol, not cosmetics: the camera's CGI handler
+/// requires `cmd` to be the FIRST query parameter (verified live — the exact
+/// same request with `cmd` mid-query is refused with `response="301"` and the
+/// value silently not applied). Python builds the same order by construction
+/// (`_build_write` inserts `cmd` first and `urlencode` preserves dict order);
+/// this list mirrors that insertion order 1:1.
+pub type WriteParams = Vec<(String, String)>;
+
 /// Build the full-field write params for one change.
 ///
 /// INSTAR set commands expect a coherent field set, so we carry through every
@@ -233,24 +258,29 @@ pub fn build_write(
     key: Option<&str>,
     current: &Fields,
     overrides: &Fields,
-) -> Result<Fields, String> {
-    let mut params: Fields = BTreeMap::new();
-    params.insert("cmd".to_owned(), command.set_cgi());
+) -> Result<WriteParams, String> {
+    let mut params = WriteParams::new();
+    params.push(("cmd".to_owned(), command.set_cgi()));
     if command.scope == Scope::Group {
         let (key_field, key_value) = match (command.key_field.as_deref(), key) {
             (Some(kf), Some(kv)) => (kf, kv),
             // validated upstream; keep the guard for defence in depth (parity)
             _ => return Err(format!("{}: group command is missing its key", command.id)),
         };
-        params.insert(key_field.to_owned(), key_value.to_owned());
+        params.push((key_field.to_owned(), key_value.to_owned()));
     }
     for field in &command.fields {
         if let Some(value) = current.get(&field.name) {
-            params.insert(field.name.clone(), value.clone());
+            params.push((field.name.clone(), value.clone()));
         }
     }
+    // Overrides: `dict.update()` parity — an existing field keeps its position
+    // with its value replaced; a new field is appended in override order.
     for (name, value) in overrides {
-        params.insert(name.clone(), value.clone());
+        match params.iter_mut().find(|(k, _)| k == name) {
+            Some(slot) => slot.1 = value.clone(),
+            None => params.push((name.clone(), value.clone())),
+        }
     }
     Ok(params)
 }
@@ -259,7 +289,7 @@ pub fn build_write(
 struct PendingWrite {
     command_id: String,
     label: String,
-    params: Fields,
+    params: WriteParams,
     overrides: Fields,
 }
 
@@ -327,8 +357,7 @@ pub async fn execute_plan(settings: &Settings, changes: &Value) -> Value {
     // Phase 2: send the writes.
     let mut results: Vec<Value> = Vec::with_capacity(writes.len());
     for write in &writes {
-        let params: Vec<(String, String)> = write.params.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-        match device_request(settings, CGI_PATH, &params).await {
+        match device_request(settings, CGI_PATH, &write.params).await {
             Ok(_) => results.push(json!({"command": write.label, "applied": true})),
             Err(exc) => {
                 results.push(json!({"command": write.label, "applied": false, "error": exc}));
@@ -491,7 +520,8 @@ mod tests {
     /// first `set*` write flips it (write-then-read-back). wiremock has no
     /// response queue, and the pre- and post-write read requests are
     /// byte-identical, so a dynamic `Respond` is the only faithful way to
-    /// line them up.
+    /// line them up. The write's successful response uses the REAL camera's
+    /// body (`response="200"` — confirmed wire capture).
     async fn stateful_camera(server: &MockServer, before: &str, after: &str) {
         let before = before.to_owned();
         let after = after.to_owned();
@@ -503,7 +533,7 @@ mod tests {
                 let q = req.url.query().unwrap_or_default();
                 if q.contains("cmd=set") {
                     gate.store(true, std::sync::atomic::Ordering::SeqCst);
-                    ResponseTemplate::new(200).set_body_string(r#"response="ok";"#)
+                    ResponseTemplate::new(200).set_body_string(r#"response="200";"#)
                 } else {
                     let body = if gate.load(std::sync::atomic::Ordering::SeqCst) { &after } else { &before };
                     ResponseTemplate::new(200).set_body_string(body.clone())
@@ -661,6 +691,9 @@ mod tests {
             .find(|r| query_of(r).is_some_and(|q| q.contains("cmd=setmdattr")))
             .expect("one write reached the device");
         let params = parse_query(query_of(write).expect("query").as_str());
+        // The map equality below is ORDER-BLIND; the order itself is the
+        // protocol contract (the camera refuses a write whose query doesn't
+        // lead with `cmd` — live-verified), so it's pinned separately.
         assert_eq!(
             params,
             Fields::from_iter([
@@ -678,6 +711,8 @@ mod tests {
                 ("y".into(), "0".into()),
             ])
         );
+        let wire_query = query_of(write).expect("query on the write");
+        assert!(wire_query.starts_with("cmd=setmdattr"), "cmd must lead the query: {wire_query}");
         // exactly two reads (current state + read-back), one write
         assert_eq!(received.len(), 3, "read, write, read-back: {received:?}");
     }
@@ -707,6 +742,11 @@ mod tests {
         assert_eq!(
             parse_query(query_of(write).expect("query").as_str()),
             Fields::from_iter([("cmd".into(), "setodattr".into()), ("enable".into(), "1".into())]),
+        );
+        assert!(
+            query_of(write).expect("query").starts_with("cmd=setodattr"),
+            "cmd must lead flat writes too: {:?}",
+            query_of(write)
         );
     }
 
@@ -825,7 +865,7 @@ mod tests {
         Mock::given(method("GET"))
             .and(path(CGI_PATH))
             .and(query_param("cmd", "setodattr"))
-            .respond_with(ResponseTemplate::new(200).set_body_string("response=\"ok\";"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("response=\"200\";"))
             .mount(&server)
             .await;
 
@@ -843,6 +883,48 @@ mod tests {
         assert_eq!(entry.get("got"), Some(&json!({"enable": "0"})));
         assert_eq!(result.get("warning").and_then(Value::as_str), Some(MISMATCH_WARNING));
         assert!(result.get("executed_at").is_none());
+    }
+
+    /// The real incident: the camera accepted the HTTP request (200) but
+    /// REFUSED the write, signalling it in the body (`response="301"`) and
+    /// leaving the value unchanged. The client must surface that as a failed
+    /// write — never `applied: true` followed by a baffling read-back.
+    #[tokio::test]
+    async fn execute_plan_surfaces_a_camera_refused_write() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(CGI_PATH))
+            .and(query_param("cmd", "getodattr"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(odattr_body("0")))
+            .mount(&server)
+            .await;
+        // the camera's REAL refusal shape (wire-captured against the device)
+        Mock::given(method("GET"))
+            .and(path(CGI_PATH))
+            .and(query_param("cmd", "setodattr"))
+            .respond_with(ResponseTemplate::new(200)
+                .insert_header("Content-Type", "text/plain; charset=utf-8")
+                .set_body_string(r#"cmd="";
+response="301";"#))
+            .mount(&server)
+            .await;
+
+        let settings = test_settings(&server.uri(), "admin", "x");
+        let result = execute_plan(&settings, &json!([
+            {"command_id": "odattr", "params": {"enable": "1"}}
+        ]))
+        .await;
+
+        assert_eq!(result.get("ok"), Some(&json!(false)));
+        assert_eq!(
+            result.get("results"),
+            Some(&json!([
+                {"command": "odattr", "applied": false, "error": "Device rejected the request (response='301')"}
+            ])),
+            "the refusal is reported as a failed write: {result}"
+        );
+        assert_eq!(result.get("warning").and_then(Value::as_str), Some(STOPPED_WARNING));
+        assert!(result.get("verification").is_none(), "no verification after a refused write");
     }
 
     #[tokio::test]
@@ -936,14 +1018,36 @@ mod tests {
     }
 
     #[test]
-    fn build_write_flat_omits_key_and_merges_overrides() {
+    fn build_write_flat_omits_key_and_merges_overrides_in_order() {
         let command = by_id("odattr").expect("odattr registered");
         let current: Fields = [("enable".to_owned(), "0".to_owned())].into_iter().collect();
         let overrides: Fields = [("enable".to_owned(), "1".to_owned())].into_iter().collect();
         let params = build_write(command, None, &current, &overrides).expect("flat build");
-        assert_eq!(params.get("cmd"), Some(&"setodattr".to_owned()));
-        assert_eq!(params.get("enable"), Some(&"1".to_owned()));
-        assert_eq!(params.len(), 2);
+        // ordered (cmd first, override applied in place):
+        assert_eq!(
+            params,
+            vec![("cmd".to_owned(), "setodattr".to_owned()), ("enable".to_owned(), "1".to_owned())]
+        );
+    }
+
+    #[test]
+    fn build_write_group_puts_cmd_before_the_key_in_wire_order() {
+        // `area` sorts ALPHABETICALLY before `cmd` — the exact case the original
+        // bug tripped on (an unordered map put `cmd` mid-query and the camera
+        // refused the write with response="301").
+        let command = by_id("mdattr").expect("mdattr registered");
+        let current: Fields = [("enable".to_owned(), "0".to_owned()), ("s".to_owned(), "80".to_owned())].into_iter().collect();
+        let overrides: Fields = [("s".to_owned(), "85".to_owned())].into_iter().collect();
+        let params = build_write(command, Some("3"), &current, &overrides).expect("group build");
+        assert_eq!(
+            params,
+            vec![
+                ("cmd".to_owned(), "setmdattr".to_owned()),
+                ("area".to_owned(), "3".to_owned()),
+                ("enable".to_owned(), "0".to_owned()),
+                ("s".to_owned(), "85".to_owned()),
+            ]
+        );
     }
 
     #[test]

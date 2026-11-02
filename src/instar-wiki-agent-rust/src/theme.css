@@ -44,22 +44,14 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Material Symbols (web font, plan step 20) */
-.material-symbols-rounded {
-  font-family: "Material Symbols Rounded";
-  font-weight: normal;
-  font-style: normal;
+/* Icons: native emoji / text glyphs — no webfont dependency, so they render
+   in the offline Tauri shell too. Text glyphs (↻ ➤ ✓ ⚠) inherit `color`;
+   emoji render in their own colors. */
+.icon {
   font-size: 20px;
   line-height: 1;
-  letter-spacing: normal;
-  text-transform: none;
   white-space: nowrap;
-  word-wrap: normal;
-  direction: ltr;
-  font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 24;
-  -webkit-font-feature-settings: "liga";
-  font-feature-settings: "liga";
-  display: inline-flex;
+  flex: none;
   user-select: none;
 }
 
@@ -100,7 +92,7 @@ body {
   font-weight: 600;
 }
 
-.header-title .material-symbols-rounded {
+.header-title .icon {
   color: var(--primary);
   font-size: 26px;
 }
@@ -127,7 +119,7 @@ body {
   font-size: 13px;
 }
 
-.seg-label .material-symbols-rounded {
+.seg-label .icon {
   font-size: 17px;
 }
 
@@ -174,7 +166,7 @@ body {
   border-color: var(--primary);
 }
 
-.btn .material-symbols-rounded {
+.btn .icon {
   font-size: 17px;
 }
 
@@ -260,7 +252,7 @@ body {
   margin: 2px 0;
 }
 
-.cue .material-symbols-rounded {
+.cue .icon {
   font-size: 17px;
 }
 
@@ -438,7 +430,7 @@ body {
   gap: 8px;
 }
 
-.approval-btn .material-symbols-rounded {
+.approval-btn .icon {
   font-size: 18px;
 }
 

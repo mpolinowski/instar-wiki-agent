@@ -997,6 +997,14 @@ Exit evidence (2026-11-02, HKT): `cargo test --lib` 117/117; `npm test` 12/12
 Phases 0–9 now ✅. **Phase 9 complete — the Rust migration plan is fully
 executed.**
 
+> **Phase 10 (bug closeout) ✅ 2026-11-02** — post-migration live-bug fixes.
+> The camera write that "succeeded" but didn't land (root cause: the camera
+> requires `cmd` to be the first query param; Rust's `BTreeMap` ordering
+> broke it; the `response="301"` refusal body was mistaken for success on
+> both stacks) and the offline icons (Material Symbols = Google webfont) —
+> both fixed, both verified live, full detail in
+> `rust_migration_report.md` §Phase 10.
+
 
 ## 6. Risks & open questions (defaults in bold)
 
@@ -1111,6 +1119,14 @@ The Rust/Tauri app is "done" when, with Ollama running:
       (`code_index.json`) returns the SAME top-k and the SAME full top block,
       byte-identical, against the same local embeddings
       (`tests/ab_codebase_transcript.md`).
+- [x] A **live camera write** actually lands and reads back verified:
+      `examples/live_camera_write.rs` (real 1→0 value change through the
+      production path) exits `LIVE_WRITE_OK` against the real device;
+      the `cmd`-first query contract and the `response="301"` refusal shape
+      are pinned by tests (regression of Phase-8's "succeed" bug).
+- [x] The **icons render offline**: all icon sites use native emoji / text
+      glyphs (no webfont); `dist/` contains no external font references
+      (regression of the oversized-`thumbs_up`-text bug).
 - [ ] README documents build, run, and test for the Rust app — including
       the `.env` camera/LLM setup.
 

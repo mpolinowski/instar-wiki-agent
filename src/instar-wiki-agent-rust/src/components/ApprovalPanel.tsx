@@ -60,8 +60,8 @@ export function ApprovalPanel({
           disabled={locked}
           onClick={() => onDecide("approve")}
         >
-          <span className="material-symbols-rounded" aria-hidden>
-            thumbs_up
+          <span className="icon" aria-hidden>
+            👍
           </span>
           {s.approve}
         </button>
@@ -71,8 +71,8 @@ export function ApprovalPanel({
           disabled={locked}
           onClick={() => onDecide("reject")}
         >
-          <span className="material-symbols-rounded" aria-hidden>
-            thumbs_down
+          <span className="icon" aria-hidden>
+            👎
           </span>
           {s.reject}
         </button>

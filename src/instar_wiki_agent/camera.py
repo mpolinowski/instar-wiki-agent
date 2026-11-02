@@ -85,7 +85,10 @@ def _device_request(settings: Settings, path: str, params: dict[str, str]) -> st
     Raises ``RuntimeError`` on an unconfigured camera, on empty or non-200
     responses - the camera answers unauthenticated requests with an empty 200
     body, which must be treated as a failure instead of fed to callers as
-    empty state.
+    empty state. The body is also checked for a ``response="…"`` status line:
+    the camera signals refusals with HTTP 200 and a non-200 code in the body
+    (verified live - a write it rejects answers ``response="301"``), which
+    must surface as an error instead of ``applied: True``.
     """
     if not settings.device.configured:
         raise RuntimeError(NO_CAMERA_MESSAGE)
@@ -112,6 +115,15 @@ def _device_request(settings: Settings, path: str, params: dict[str, str]) -> st
     if not body.strip():
         raise RuntimeError(
             "Device returned an empty response (check URL and credentials)"
+        )
+    # Trust the body's own status line, not just the HTTP one: a refused
+    # write arrives as HTTP 200 with ``response="…"`` != 200 and the value
+    # left unchanged. (``cmd`` must lead the query or the camera refuses -
+    # Python builds params in the right order by construction.)
+    status = re.search(r'^response="([^"]*)";', body, re.MULTILINE)
+    if status is not None and status.group(1) != "200":
+        raise RuntimeError(
+            f"Device rejected the request (response='{status.group(1)}')"
         )
     return body
 

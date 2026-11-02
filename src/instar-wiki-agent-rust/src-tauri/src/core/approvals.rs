@@ -402,7 +402,7 @@ mod tests {
                 let q = req.url.query().unwrap_or_default();
                 if q.contains("cmd=set") {
                     g.store(true, std::sync::atomic::Ordering::SeqCst);
-                    ResponseTemplate::new(200).set_body_string(r#"response="ok";"#)
+                    ResponseTemplate::new(200).set_body_string(r#"response="200";"#)
                 } else {
                     let body = if g.load(std::sync::atomic::Ordering::SeqCst) {
                         after.clone()

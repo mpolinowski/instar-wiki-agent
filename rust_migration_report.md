@@ -1566,3 +1566,119 @@ session ends, so the next session resumes from a file, not from memory.*
   done. Every gate that runs in this environment is green, and
   `tests/ab_codebase_transcript.md` is the standing proof for the codebase
   tools.
+
+---
+
+## Phase 10 — Bug closeout: the live camera write + the offline icons ✅ DONE 2026-11-02
+
+Two live-app bugs, both fixed and verified against the **real camera**
+(`192.168.2.224`), not just mocks.
+
+### Bug A — camera SET "succeeded" but never landed (severity: high)
+
+**Symptom (user-reported).** Approve a plan in the shipped app; the report
+says "applied"; the read-back shows the value unchanged; nothing sticks.
+
+**Root cause — proven on the live device, not inferred:** the camera's CGI
+handler requires `cmd` to be the **first** query parameter. The exact same
+bytes with `cmd` first → `response="200"` + value applied; with `cmd`
+mid-query (as Rust's `BTreeMap` param order emitted, alphabetically) → the
+camera answers **HTTP 200** with body `cmd=""; response="301";` and
+silently applies nothing. Proof chain in `/tmp/opencode/`:
+`captured_requests.txt` (byte-level capture: wiremock-logged curl vs app
+request — encoding, method, credentials identical; only param **order**
+differs) and live A/B curls against the camera.
+
+Two sins compounded:
+1. **Rust-only regression** — `build_write` collected params into a
+   `BTreeMap`, producing alphabetical wire order (`area=4&cmd=setmdattr&…`).
+   Python never had this bug: `_build_write` inserts `cmd` first and
+   `urlencode` preserves dict order.
+2. **Parity hole on both sides** — `device_request` treated *HTTP 200 +
+   non-empty body* as success, so the `response="301"` refusal body was
+   reported as `applied: true` and the read-back "failed" with only a
+   confusing warning. Wiremock never caught it: every mock returned
+   hand-crafted `response="ok"`/`response="200"` bodies.
+3. **False-positive live check** — Step 7's `live_camera_flow.rs` wrote
+   area 1 `enable 1→1`: a **net-zero** write, which a refused write
+   indistinguishably leaves unchanged. Its green was luck, not proof.
+
+**Fix.**
+- `camera.rs` — `build_write` now returns **ordered** `WriteParams = Vec<
+  (String, String)>` mirroring Python's dict insertion order 1:1: `cmd` →
+  key → registered fields present in the current read → overrides
+  (update-in-place / append, `params.update()` parity). Phase-2 pass-through
+  simplified accordingly.
+- `camera.rs` + `camera.py` (parity, both sides) — `device_request` /
+  `_device_request` now reject any body whose `response="…"` line is not
+  `200`: `Device rejected the request (response='301')`. A refused write
+  can never report `applied: true` again.
+- Wiremock write bodies in `camera.rs`/`agent.rs`/`approvals.rs` swapped to
+  the **real** camera shape (`response="200"`); the refusal regression test
+  pins the real refusal shape (`cmd="";\nresponse="301";`, wire-captured).
+- New tests: `execute_plan_surfaces_a_camera_refused_write` (Rust) +
+  `test_device_request_treats_a_refusal_body_as_failure` (Python);
+  `build_write_group_puts_cmd_before_the_key_in_wire_order` (the `area`
+  sorts-before-`cmd` case the original bug tripped on); `cmd`-first
+  assertions added to both golden write tests (map equality is order-blind —
+  the wire order is now asserted separately).
+- **`examples/live_camera_write.rs` (new, kept)** — the permanent live write
+  check the suite was missing: `park → resolve("approve") → execute_plan →
+  read-back`, a **real 1→0 value change** against the device.
+  `live_camera_flow.rs` remains for the net-zero/gate semantics; this one is
+  the write proof.
+
+**Live verification (the real device, post-fix).**
+`cargo run --example live_camera_write` with the repo `.env`:
+BEFORE `enable[4]="1"` → approve report `ok: true, applied: true,
+verified: true` → AFTER `enable[4]="0"` — **the write landed and survived
+the read-back**, exit 0 `LIVE_WRITE_OK`. (Side effect: the camera is now in
+the requested end-state — areas 1 & 4 disabled, all eight read back.)
+
+### Bug B — approve/reject thumb icons rendered as oversized text
+
+**Root cause.** The icons are **Material Symbols Rounded ligatures** — an
+external Google webfont (`fonts.googleapis.com`) linked in `index.html`.
+In the offline Tauri shell the font never loads, so the ligature words
+(`thumbs_up`, …) render as oversized raw text.
+
+**Fix (no external dependencies, renders everywhere).**
+- All 14 icon sites across `ApprovalPanel` / `Header` / `Composer` /
+  `StatusCue` now use **native emoji or text glyphs**: 👍 👎, 📹 🌐 ↻, ➤,
+  🧠 🔍 🔄 🚫 📋 ✓ ⚠ 💬. Text glyphs (`↻ ➤ ✓ ⚠`) keep the existing
+  `color:` theming (they inherit currentColor); emoji bring their own.
+- `theme.css`: all six `.material-symbols-rounded` rules (base + five
+  context sizes) are now a single honest `.icon` rule (size/nowrap/
+  `user-select: none` only — the webfont variation-settings boilerplate is
+  gone).
+- `index.html`: the three Google Fonts links removed. `npm run build` →
+  `dist/index.html` is 0.78 kB and `dist/` contains **zero** references to
+  `googleapis`/`gstatic`/`Material`.
+
+### Green gate (re-run at close)
+
+- `cargo test --lib`: **119/119** (117 baseline + the two new regression
+  tests; the flat `build_write` unit test was rewritten in ordered form).
+  No warnings.
+- `npm test`: **12/12**; `npm run build`: clean; dist external-ref scan:
+  clean.
+- Python: **102 passed, 1 skipped** (101 baseline + the new refusal-body
+  test).
+- Live: `live_camera_write` → `LIVE_WRITE_OK` against the real camera.
+
+### Issues + honest notes
+
+- One more false-positive in the wild to remember: the **net-zero write**
+  live check (1→1) can never detect a refused write, because a refusal
+  leaves state unchanged. Any future live camera test must move a value.
+- The camera's `response="301"`-on-refusal protocol quirk is now a pinned
+  contract on **both** stacks — including the Python app, which never hit
+  the bug but could have reported the same phantom success on any future
+  refusal shape.
+- Time taken: 2026-11-02 ~06:00 → ~17:00 HKT (diagnosis dominant — live
+  capture + A/B curls; fixes themselves were small once the root cause was
+  proven).
+- **Phase 10 complete.** Shipped app now: writes that say "applied"
+  actually applied (verified live), icons that actually render (verified by
+  construction + build), and a live write check in the toolbox for the next
+  time it matters.

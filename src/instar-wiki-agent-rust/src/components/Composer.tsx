@@ -65,8 +65,8 @@ export function Composer({
         disabled={disabled || !value.trim()}
         aria-label={placeholder} // no invented copy — the copy tables are authoritative
       >
-        <span className="material-symbols-rounded" aria-hidden>
-          send
+        <span className="icon" aria-hidden>
+          ➤
         </span>
       </button>
     </form>

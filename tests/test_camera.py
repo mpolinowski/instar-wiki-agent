@@ -426,6 +426,52 @@ def test_device_request_treats_empty_body_as_failure():
         server.server_close()
 
 
+def test_device_request_treats_a_refusal_body_as_failure():
+    # The camera refuses some requests with HTTP 200 and its own status line
+    # in the body (wire-captured against the real device: a write it rejects
+    # answers ``response="301"`` and applies nothing). That must surface as a
+    # failure, never as ``applied: True`` + a baffling read-back mismatch.
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        REFUSAL = b'cmd="";\nresponse="301";\n'
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(self.REFUSAL)))
+            self.end_headers()
+            self.wfile.write(self.REFUSAL)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        settings = Settings(
+            device=DeviceConfig(
+                base_url=f"http://127.0.0.1:{server.server_address[1]}",
+                username="admin",
+                password="x",
+            ),
+            wiki=WikiConfig(
+                en_base="https://wiki.instar.com/en",
+                de_base="https://wiki.instar.com/de",
+                en_search="https://search.instar.wiki/wiki_en/_search",
+                de_search="https://search.instar.wiki/wiki_de/_search",
+            ),
+            llm=LLMConfig(model="m", base_url="http://localhost:11434/v1"),
+        )
+        with pytest.raises(RuntimeError, match=r"Device rejected the request \(response='301'\)"):
+            camera_mod._device_request(settings, "/param.cgi", {"cmd": "setodattr", "enable": "1"})
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 # ---------------------------------------------------------------------------
 # propose_device_changes tool: validates, stores for approval, writes nothing
 # ---------------------------------------------------------------------------
