@@ -1,0 +1,136 @@
+package core
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+// PythonParity runs one comparison program inside the repo's venv and
+// compares the Go constants/schemas against the LIVE Python reference
+// (src/instar_wiki_agent). It fails with a per-field drift report on any
+// mismatch — a word-drop in a prompt, a schema adaptation, an enum rename
+// can never go quiet again.
+func TestPythonParity(t *testing.T) {
+	root := pyRoot(t)
+	pyBin := filepath.Join(root, ".venv", "bin", "python")
+
+	exp := map[string]any{
+		"base_prompt":      BaseSystemPrompt,
+		"camera_rules":     CameraSystemRules,
+		"codebase_rules":   CodebaseRules,
+		"evaluator_prompt": EvaluatorSystemPrompt,
+		"phase1_prompt_en": (&Agent{Search: NewSearchTool("https://wiki.instar.com/en", "https://search.instar.wiki")}).SystemPrompt(LanguageEnglish),
+		"search_schema":    SearchTool{}.Schema(),
+		"scrape_schema":    ScrapeTool{}.Schema(),
+		"evaluator_schema": EvaluatorToolSchema(),
+	}
+	payload, err := json.Marshal(exp)
+	if err != nil {
+		t.Fatalf("marshal expectations: %v", err)
+	}
+	f, err := os.CreateTemp("", "go-parity-*")
+	if err != nil {
+		t.Fatalf("temp: %v", err)
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.Write(payload); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	f.Close()
+
+	cmd := exec.Command(pyBin, "-c", parityProgram, f.Name())
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	if len(out) > 0 {
+		t.Logf("python side: %s", out)
+	}
+	if err != nil {
+		t.Fatalf("python parity failed: %v\n%s", err, out)
+	}
+}
+
+// pyRoot locates the repo root (two levels up from core/) and verifies the
+// venv interpreter exists; skips cleanly on a machine without it.
+func pyRoot(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.Abs("../../../")
+	if err != nil {
+		t.Fatalf("resolve repo root: %v", err)
+	}
+	pyBin := filepath.Join(root, ".venv", "bin", "python")
+	if _, err := os.Stat(pyBin); err != nil {
+		t.Skipf("Python reference not present (%s) — parity checks need the venv; run with the repo root checked out", pyBin)
+	}
+	return root
+}
+
+// parityProgram: compare the Go expectations (JSON in argv[1]) against the
+// live Python package.
+const parityProgram = `
+import inspect, json, re, sys
+from typing import get_args
+
+import instar_wiki_agent.agent as a
+from langchain_core.utils.function_calling import convert_to_openai_tool
+
+exp = json.load(open(sys.argv[1]))
+fails = []
+
+def check(name, go, py):
+    if go != py:
+        fails.append((name, repr(go)[:600], repr(py)[:600]))
+
+# 1. The three prompt constants, byte-exact.
+check("BASE_SYSTEM_PROMPT", exp["base_prompt"], a.BASE_SYSTEM_PROMPT)
+check("CAMERA_SYSTEM_RULES", exp["camera_rules"], a.CAMERA_SYSTEM_RULES)
+check("CODEBASE_RULES", exp["codebase_rules"], a.CODEBASE_RULES)
+
+# 2. The evaluator system prompt: literal inside evaluator_node's source —
+#    extract and concatenate the string literals there.
+src = inspect.getsource(a.evaluator_node)
+m = re.search(r'\("system",\s*((?:"[^"]*"\s*)+)', src)
+if not m:
+    fails.append(("evaluator system prompt", "literal not found in evaluator_node", src[:300]))
+else:
+    check("EVALUATOR_SYSTEM_PROMPT", exp["evaluator_prompt"], "".join(re.findall(r'"([^"]*)"', m.group(1))))
+
+# 3. Tool schemas: semantic JSON equality against what LangChain actually
+#    hands to Ollama (key order is not part of the contract).
+def canon(v):
+    return json.loads(json.dumps(v, sort_keys=True))
+
+tool = a.make_search_tool("https://search.instar.wiki", "https://wiki.instar.com/en")
+if canon(convert_to_openai_tool(tool)) != canon(exp["search_schema"]):
+    fails.append(("search_instar_wiki schema", json.dumps(exp["search_schema"], sort_keys=True), json.dumps(convert_to_openai_tool(tool), sort_keys=True)))
+if canon(convert_to_openai_tool(a.scrape_wiki_page)) != canon(exp["scrape_schema"]):
+    fails.append(("scrape_wiki_page schema", json.dumps(exp["scrape_schema"], sort_keys=True), json.dumps(convert_to_openai_tool(a.scrape_wiki_page), sort_keys=True)))
+
+# 4. The evaluator's language enum + field description: the Python
+#    model_schema values, verbatim in the Go schema.
+field = a.model_schema.model_fields["language"]
+enum_words = list(get_args(field.annotation))
+lang_prop = exp["evaluator_schema"]["function"]["parameters"]["properties"]["language"]
+if lang_prop.get("enum") != enum_words:
+    fails.append(("evaluator language enum", repr(lang_prop.get("enum")), repr(enum_words)))
+if field.description != lang_prop.get("description"):
+    fails.append(("evaluator language field description", repr(lang_prop.get("description")), repr(field.description)))
+if exp["evaluator_schema"]["function"].get("name") != "set_language":
+    fails.append(("evaluator tool name", repr(exp["evaluator_schema"]["function"].get("name")), "set_language"))
+
+# 5. Phase-1 prompt invariant: the Go phase-1 assembly (base + language
+#    line) must be an EXACT prefix of the Python _system_prompt — up to the
+#    "\n" that precedes the camera segment (which lands with Phase 8).
+state = {"query": "how do I set up MQTT?", "language": "English language"}
+full = a._system_prompt(state)
+if not full.startswith(exp["phase1_prompt_en"] + "\n"):
+    fails.append(("phase-1 system prompt prefix", repr(exp["phase1_prompt_en"])[:400], repr(full)[:400]))
+
+if fails:
+    for name, go, py in fails:
+        print(f"DRIFT {name}:\n  go: {go}\n  py: {py}")
+    sys.exit(1)
+print("parity ok")
+`

@@ -1,0 +1,460 @@
+/* =========================================================================
+   Phase 5 theme (plan step 16). The four token values are verbatim from the
+   Streamlit app's authoritative `.streamlit/config.toml`; the rest are
+   derived shades of that same dark palette (muted text, borders, cue/error).
+   ========================================================================= */
+
+:root {
+  --bg: #212121;               /* backgroundColor */
+  --bg-alt: #2b2b2b;           /* secondaryBackgroundColor (bubbles, controls) */
+  --text: #ececec;             /* textColor */
+  --primary: #10a37f;          /* primaryColor */
+
+  --text-muted: #a8a8a8;       /* captions, language note */
+  --border: #3c3c3c;           /* control outlines, pill borders */
+  --bubble-user: #2f3b38;      /* user bubbles: a touch of the primary tint */
+  --link: #4cc2a1;             /* primary, lightened for dark backgrounds */
+  --error: #e5555e;            /* cue error state */
+  --cue-done: #8f8f8f;         /* "Thought" complete state */
+
+  --radius: 10px;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: ui-sans-serif, system-ui, "Segoe UI", Helvetica, Arial,
+    sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Icons: native emoji / text glyphs — no webfont dependency, so they render
+   in the offline Tauri shell too. Text glyphs (↻ ➤ ✓ ⚠) inherit `color`;
+   emoji render in their own colors. */
+.icon {
+  font-size: 20px;
+  line-height: 1;
+  white-space: nowrap;
+  flex: none;
+  user-select: none;
+}
+
+/* ------------------------------------------------------------------ app */
+
+.app {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-inner {
+  width: min(100%, 780px);
+  margin: 0 auto;
+  padding: 0 20px;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 14px;
+}
+
+/* ---------------------------------------------------------------- header */
+
+.header {
+  padding-top: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.header-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+}
+
+.header-title .icon {
+  color: var(--primary);
+  font-size: 26px;
+}
+
+.header-subtitle {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
+
+.header-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 8px 0 0;
+}
+
+.seg-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.seg-label .icon {
+  font-size: 17px;
+}
+
+.segmented {
+  display: inline-flex;
+  background: var(--bg-alt);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px;
+}
+
+.segmented button {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.segmented button.is-active {
+  background: var(--primary);
+  color: #0b1f19;
+  font-weight: 600;
+}
+
+.btn {
+  border: 1px solid var(--border);
+  background: var(--bg-alt);
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.btn:hover {
+  border-color: var(--primary);
+}
+
+.btn .icon {
+  font-size: 17px;
+}
+
+.header-note {
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+/* ---------------------------------------------------------------- thread */
+
+.thread {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 2px;
+  scroll-behavior: smooth;
+}
+
+.thread::-webkit-scrollbar {
+  width: 10px;
+}
+.thread::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 999px;
+}
+.thread::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ---------------------------------------------------------- message bits */
+
+.row-user {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.bubble {
+  max-width: 82%;
+  background: var(--bg-alt);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.row-user .bubble {
+  background: var(--bubble-user);
+}
+
+.bubble-link {
+  color: var(--link);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.bubble-link:hover {
+  text-decoration-thickness: 2px;
+}
+
+.stream-caret {
+  animation: caret 0.9s steps(2, start) infinite;
+  color: var(--primary);
+}
+
+@keyframes caret {
+  to {
+    visibility: hidden;
+  }
+}
+
+/* -------------------------------------------------------------- statuses */
+
+.cue {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+  margin: 2px 0;
+}
+
+.cue .icon {
+  font-size: 17px;
+}
+
+.cue--error {
+  color: var(--error);
+}
+
+.cue--done {
+  color: var(--cue-done);
+}
+
+/* Shimmer while a turn is in flight (Streamlit's `:shimmer[label]` analog).
+   A gradient sweeping across the text, clipped to the glyphs. */
+.cue--active .cue-label {
+  background: linear-gradient(
+    90deg,
+    var(--text-muted) 30%,
+    #ffffff 50%,
+    var(--text-muted) 70%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 1.6s linear infinite;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 130% 0;
+  }
+  to {
+    background-position: -90% 0;
+  }
+}
+
+/* -------------------------------------------------------- suggestion pills */
+
+.pills {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 0;
+}
+
+.pills-title {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  margin: 0 2px;
+}
+
+.pills-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pill {
+  border: 1px solid var(--border);
+  background: var(--bg-alt);
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.pill:hover {
+  border-color: var(--primary);
+  color: var(--link);
+}
+
+/* -------------------------------------------------------------- composer */
+
+.composer {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+  padding: 12px 0 18px;
+}
+
+.composer textarea {
+  flex: 1;
+  resize: none;
+  border: 1px solid var(--border);
+  background: var(--bg-alt);
+  color: var(--text);
+  font: inherit;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  max-height: 160px;
+}
+
+.composer textarea:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.composer textarea::placeholder {
+  color: var(--text-muted);
+}
+
+.composer textarea:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.composer .btn {
+  padding: 10px 18px;
+}
+
+.composer .btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ------------------------------------------------- approval panel (Step 5) */
+
+.approval {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 720px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--primary);
+  border-radius: var(--radius);
+  background: var(--bg-alt);
+}
+
+.approval-title {
+  font-weight: 700;
+  font-size: 14.5px;
+}
+
+.approval-caption {
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.approval-caption--decided {
+  color: var(--link);
+}
+
+.approval-code {
+  margin: 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre;
+}
+
+.approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.approval-btn {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font: inherit;
+  font-size: 13.5px;
+  padding: 7px 16px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.approval-btn .icon {
+  font-size: 18px;
+}
+
+.approval-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.approval-btn--primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #0b1f19;
+  font-weight: 600;
+}
+
+.approval-btn--primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.approval-btn--secondary {
+  background: transparent;
+  color: var(--text);
+}
+
+.approval-btn--secondary:hover:not(:disabled) {
+  border-color: var(--primary);
+}

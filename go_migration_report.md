@@ -34,3 +34,58 @@ Every phase closes with: green gate → plan ticked → report entry → commit.
   the Rust track started, because the planning pass executed the entire
   toolchain + network + webkit verification matrix live before a line of
   application code existed.
+
+## Phase 1 — Decisions & skeleton
+
+- **Result:** both decision gates closed (framework = hand-rolled `core/`,
+  dev loop = A: Vite HMR + `makeMockTransport`, full `wails build` as the
+  integration check), and the IPC contract frozen end-to-end:
+  `core/events.go` (event kinds/status codes/constructors),
+  `app.go::StreamQuery(query string) error`, event name `wiki-agent/event`,
+  `agent.ts` (`AgentEvent`, `Transport`, `makeMockTransport`, production vs
+  mock selection via the Wails bridge probe). `core/` now holds config,
+  events, messages, llm (client shell + error types), tools (both wiki
+  schemas + tools), agent (state/assembly/stubs), http (shared fetcher).
+  The `Greet` sample is gone from app.go, the UI, and the regenerated
+  bindings.
+- **Parity infrastructure landed early and already earned its keep:**
+  `parity_test.go` runs the repo's `.venv/bin/python` and compares the Go
+  constants against the **live Python package** on every `go test`: the
+  three prompt constants, the evaluator prompt (extracted from
+  `evaluator_node` source), both tool schemas against LangChain's actual
+  `convert_to_openai_tool` output, the Python enum words, and the
+  "phase-1 prompt is an exact prefix of Python's `_system_prompt`"
+  invariant. `schema_test.go`/`events_test.go` byte-pin the same shapes
+  offline. This is the tripwire the whole §4.4 "word-for-word" rule runs on.
+- **Issues:**
+  1. **The Rust track's tool schemas were NOT byte-exact with Python** —
+     discovered by dumping the real wire bytes (`convert_to_openai_tool`):
+     Rust flattened the description newlines, added per-property
+     descriptions, and reworded "wiki page" → "wiki.instar.com page". The
+     Go plan's rule points at Python, so Go matches **Python** (recorded as
+     decision D4). Consequence: Go's tool schema deliberately differs from
+     Rust's in exactly those spots — a documented, pinned divergence, not a
+     bug.
+  2. **Python's evaluator wire tool is different from both tracks'
+     adaptations** (it sends the `model_schema` tool, 3 required fields, no
+     `tool_choice`). Go takes the planned middle path: `set_language`
+     mechanism (live-verified on `qwen3.8:latest` in Phase 0) + Python's
+     exact enum words + Python's field description (D3).
+  3. Mechanical Go pain, all cheap: a composite-literal-then-method-call
+     needs parens; `json.CompactBytes` doesn't exist; and inside a Go
+     backtick const the Python side's `"\n"` had to be written single-
+     backslash (the parity test caught my `\\n` double-escape before it
+     could ship — the tripwire working as designed).
+- **Time taken:** ~2.5 h across two sessions (initial file writing in the
+  previous window; today: schema ground-truthing against LangChain, fixing
+  the tool/error types, tests, the two TS fixes, `wails build`, plan +
+  report). `wails build` itself: 11.3 s.
+- **Difficulty read:** easy-to-moderate. The real cost was NOT typing
+  skeletons — it was the ~40 min of digging out what the Python app *actually
+  sends* (docstring newlines matter! tool names matter! `model_schema`!)
+  instead of trusting the Rust track's "verified" shapes. Verdict for the
+  production comparison: Go's contract-surface cost is dominated by the same
+  parity-archaeology the Rust track paid; Go's skeleton itself is the
+  cheaper of the two to write (no serde derive boilerplate, but also no
+  compile-time schema guarantees — which is why the test tripwire exists).
+

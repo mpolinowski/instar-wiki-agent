@@ -302,16 +302,26 @@ Effort is a rough estimate for the *core* code (not polish).
       for the Phase 6 A/B run; no re-run needed. On the execution day Ollama
       re-confirmed live (v0.40.7, `qwen3.8:latest` + `qwen3-embedding:0.6b` both present).
 
-### Phase 1 — Decisions & skeleton (~½ day)
+### Phase 1 — Decisions & skeleton (✅ 2026-11-02)
 1. **Framework decision gate (do first).** Options: (a) hand-rolled `core/` with
    `net/http` (recommended default — our graph is tiny, zero extra deps, exact
    control of the event protocol; same conclusion as the Rust track); (b) a Go
    LLM SDK (e.g. `sashabaranov/go-openai`) — only if (a)'s SSE/tool-chunk work
-   proves annoying. *Exit criterion: one-paragraph note appended here.*
-2. Add `"build:tags": "webkit2_41"` to `wails.json`; set `GOPROXY`/npm registry
+   proves annoying. *Exit criterion: one-paragraph note appended here.* — **done,
+   decision (a)** (see decision notes D1).
+2. ~~Add `"build:tags": "webkit2_41"` to `wails.json`; set `GOPROXY`/npm registry
    (§5); add `core/` + `frontend/src/{components,i18n.ts,agent.ts,theme.css}` as
-   empty stubs; drop the `Greet` sample.
-3. **Dev-loop decision gate (machine-specific, gotcha 2).**
+   empty stubs; drop the `Greet` sample.~~ — **done:** `wails.json` carries
+   `"build:tags": "webkit2_41"` (full build confirmed picking it up: `Tags [webkit2_41]`);
+   `core/{config,events,messages,llm,tools,agent,http}.go` landed; `Greet` dropped
+   from `app.go`, `App.tsx` and the regenerated bindings; `i18n.ts` + `theme.css`
+   are VERBATIM copies of the Rust track's (which are themselves verbatim ports
+   of Python's `STRINGS`/config.toml — no re-invented strings). `components/`
+   deliberately lands in Phase 5.
+3. **Dev-loop decision gate (machine-specific, gotcha 2).** — **done, decision (A)**
+   (see decision notes D2): `makeMockTransport()` in `agent.ts` implements the
+   mock side; plain-browser dev works with zero Go; every integration check is a
+   full `wails build` (measured 11.3 s today).
    - **A (default here):** `npm run dev` (Vite :5173, HMR) drives UI work against
      the `MockTransport`; every integration check runs the full `wails build`
      (≈17 s) → dev window. Simple, no hacks, no extra state.
@@ -320,10 +330,76 @@ Effort is a rough estimate for the *core* code (not polish).
      surface area.
    - **C:** on a machine with `libwebkit2gtk-4.0-dev`, plain `wails dev` works;
      then use it there (e.g. CI/other laptops).
-   *Exit criterion: A/B/C chosen + written down; `wails build` still green.*
 4. Freeze the IPC contract (§4.3): Go `AgentEvent` struct + `StreamQuery`
    signature + event name; TS types in `agent.ts` + `MockTransport`.
-   *Exit criterion: skeleton compiles (`wails build`), contract frozen.*
+   *Exit criterion: skeleton compiles (`wails build`), contract frozen.* —
+   **done:** `core/events.go` (event kinds, status codes, constructors),
+   `app.go::StreamQuery(query) error` + event name `wiki-agent/event`,
+   `agent.ts` `AgentEvent` + `Transport` + `makeMockTransport`; wire shapes
+   byte-pinned by `events_test.go`; `wails build` green (11.3 s).
+
+**Exit evidence (2026-11-02):** `go build ./... && go vet ./...` clean;
+`go test ./core/...` green — 30 tests incl. the wire-shape pins AND
+`TestPythonParity` (live comparison against the Python package: the three
+prompt constants, the evaluator literal, both tool schemas byte-for-byte vs
+LangChain's `convert_to_openai_tool`, the Python enum words, and the
+phase-1-prompt-is-an-exact-prefix invariant); full `wails build` produced
+`build/bin/instar-wiki-agent-go` with `Tags [webkit2_41]`; regenerated
+bindings expose `StreamQuery` only.
+
+<details>
+<summary><b>Decision notes (Phase 1 gates + contract choices)</b></summary>
+
+- **D1 — Framework: hand-rolled `core/` (option a), confirmed.** The graph is
+  one evaluator call + a ReAct loop over at most six small tools; the only
+  "framework" surface is one SSE stream parser and tool-chunk reassembly,
+  both already specified (Phase 2). Zero extra dependencies keeps `go.mod`
+  to stdlib + wails (+ `golang.org/x/net` in Phase 3 for the HTML
+  tokenizer), which on this network matters — every fetchable module is a
+  supply-chain hop over goproxy.cn. The Go LLM-SDK option (b) is revisited
+  only if Phase 2's SSE work proves genuinely painful. Same conclusion the
+  Rust track reached after its own evaluation.
+- **D2 — Dev loop: option A.** `npm run dev` against `makeMockTransport()`
+  for all UI work (decision A from the gate); every real integration check is
+  a full `wails build` (measured 11.3 s — the "≈17 s" estimate was the
+  warm-cache upper bound; it's the loop cost we pay and it's fine). Option B
+  (patching the vendored Wails) would add surface area for a speedup we
+  don't need at this budget.
+- **D3 — Evaluator wire shape: `set_language`-style tool + `tool_choice:"required"`
+  with the PYTHON enum words** `["German language","English language"]`
+  (field description verbatim from Python's `model_schema`). Python's actual
+  wire tool is named `model_schema` (bound pydantic class) with two extra
+  required fields the app ignores (`wiki_base`, `wiki_api`) and NO
+  `tool_choice`; the Rust track adapted to `set_language` + `de`/`en`. Go
+  takes the middle: the adapted mechanism (verified reliable on
+  `qwen3.8:latest` — Phase 0 live check) with the Python vocabulary, so no
+  `de`/`en`↔"… language" mapping layer exists anywhere in the Go codebase.
+  The endpoints are derived server-side from the decision (plan §4.4),
+  exactly as Python does — never read back from the model.
+- **D4 — Tool schemas = the Python app's EXACT wire bytes.** Verified with
+  `langchain_core.utils.function_calling.convert_to_openai_tool` (the
+  function LangChain uses when handing tools to Ollama): descriptions keep
+  their embedded newlines, property entries are `{type}` only (`limit`
+  gets `default: 5`), no per-property descriptions. The Rust track's
+  flattened + expanded descriptions were an adaptation; the Go plan's rule
+  (§4.4 "word-for-word") points at Python, so Go matches Python. Pinned in
+  three layers: `schema_test.go` (byte-exact JSON), `parity_test.go`
+  (re-derived from the live Python package each run), and this doc.
+- **D5 — Event envelope: `{"kind": …}`** (plan §4.3 freezes this), unlike
+  Rust's `{"type": …}`. Deliberate: the Go plan predates the choice and the
+  Rust report shows Rust chose `type` mid-flight; changing the frozen plan
+  now to match Rust gains nothing, so the plan stands.
+- **D6 — `.env` loading: hand-rolled stdlib parser (Phase 8, Step 1).**
+  No `joho/godotenv` — one ~60-line file, no `go.mod` churn, no proxy fetch.
+  Camera section optional (missing `INSTAR_DEVICE_URL` ⇒ camera-less start,
+  never a config error). `.env` stays git-ignored.
+- **D7 — `plan_id`: 12 hex chars from `crypto/rand`** (parity with
+  `uuid.uuid4().hex[:12]`) — Phase 8.
+- **D8 — Language wire values are constants** `LanguageGerman` /
+  `LanguageEnglish` in `core/config.go`; the English/German display word is
+  derived by the engine (parity with Python `_system_prompt`'s
+  `"German" if … == "German language" else "English"`).
+</details>
 
 ### Phase 2 — Go core: LLM client (~½–1 day)
 5. `core/llm.go`: (a) non-streaming `chat/completions` JSON round-trip
