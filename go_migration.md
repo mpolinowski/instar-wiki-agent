@@ -399,6 +399,14 @@ bindings expose `StreamQuery` only.
   `LanguageEnglish` in `core/config.go`; the English/German display word is
   derived by the engine (parity with Python `_system_prompt`'s
   `"German" if … == "German language" else "English"`).
+- **D9 — Sampling knobs are per-call, not per-client (Phase 2).** The Go
+  client takes `LlmOptions{Temperature, TopP *float64}` per call — the
+  pointers are deliberate so a nil value is OMITTED from the wire body.
+  Verified against the Python source: the `evaluator_client` (agent.py
+  L150–155) sets `temperature=0.0` and **no top_p at all**, while the chat
+  `client` (L118–122) sets 0.6 + 0.95. The Rust client sent `top_p`
+  unconditionally in `Complete` too — Go is wire-faithful to Python per
+  call site. Pinned by the evaluator wire-body test (top_p must be ABSENT).
 </details>
 
 ### Phase 2 — Go core: LLM client (~½–1 day)
@@ -406,10 +414,29 @@ bindings expose `StreamQuery` only.
    (evaluator); (b) SSE streaming (agent step): parse `data:` lines, `[DONE]`,
    accumulate `choices[0].delta` including multi-chunk `tool_calls`
    (id/index/arguments may arrive fragmented).
+   — **done.** `Complete`: Rust-parity typed errors (`Ollama unreachable at …`,
+   `LLM API error: HTTP {status}: …`, `invalid completion body`,
+   `missing choices[0].message`), content string/array/null normalization,
+   tool-call parsing with `{}` argument default, 600 s cap (LangChain parity).
+   `Stream`: `data:` lines, `[DONE]`, CRLF + `: comment` tolerance, split
+   `data:` payloads (bufio), mid-stream error object → typed error, fragmented
+   `arguments` passed through raw (reassembly is the Phase 3 loop's job).
+   Per-call `LlmOptions`: evaluator sends temp 0.0 and **no top_p**, chat
+   sends 0.6 + 0.95 (D9).
 6. Unit tests against a scripted in-process HTTP server (`httptest`, stdlib):
    stream reassembly, split tool_call args, error JSON, connection refused,
    `finish_reason` handling.
    *Exit criterion: `go test ./core/...` green for the client.*
+   — **done (2026-11-03).** `core/llm_test.go` — 16 tests, all green:
+   evaluator wire body pin (temp 0.0, top_p ABSENT), chat temp+top_p pin,
+   content-as-array, tools + `tool_choice:"required"` forwarding,
+   args-default-`{}`, 400 body verbatim, connection-refused, malformed body
+   ×3, stream reassembly + `[DONE]` + `finish_reason`, fragmented tool_call
+   pass-through, CRLF/comments/trailing line without newline, data payload
+   split across flushed writes, malformed-data typed error, mid-stream error
+   object. PLUS `core/llm_live_test.go` live smoke against real
+   `qwen3.8:latest` (skip-safe): Complete `"pong"`, Stream 13 text bytes,
+   3.85 s. `go build && go vet && go test -count=1 ./core/...` green.
 ### Phase 3 — Go core: agent engine + tools (~1–2 days)
 7. Port `evaluator_node` → `runEvaluator(query) (language, endpoints)`:
    `set_language`-style tool + `tool_choice:"required"`, exact prompt and enum

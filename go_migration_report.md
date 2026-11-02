@@ -89,3 +89,69 @@ Every phase closes with: green gate → plan ticked → report entry → commit.
   cheaper of the two to write (no serde derive boilerplate, but also no
   compile-time schema guarantees — which is why the test tripwire exists).
 
+
+## Phase 2 — LLM client (complete + stream)
+
+- **Result:** `core/llm.go` is the full Phase 2 surface: `Complete`
+  (non-streaming, evaluator shape; 600 s cap = LangChain default) and `Stream`
+  (SSE, agent shape; no hard deadline — cancellation via the caller's context).
+  Both use the Rust-track's exact error strings (`Ollama unreachable at
+  {base}: …`, `LLM API error: HTTP {status}: {body}`, `invalid SSE data`,
+  `invalid completion body`, `missing choices[0].message`), so the A/B
+  comparison can diff error text across tracks. New decision **D9**: sampling
+  knobs are per-call `*float64` (nil ⇒ omitted from the wire body) — the
+  evaluator sends `temperature:0` and **no top_p**, the chat client sends
+  `temperature:0.6` + `top_p:0.95`, exactly matching the two distinct Python
+  clients. Go's wire is thus *more* faithful to Python than Rust's unconditional
+  `top_p`.
+- **Test layer:** `core/llm_test.go` — 16 httptest tests, all green: full
+  evaluator wire-body pin (byte compare; top_p asserted ABSENT), chat
+  temp+top_p, tools + `tool_choice:"required"` forwarding, content-as-array
+  joining, tool-call parsing + `{}` args default, 400 body verbatim,
+  connection-refused typing, malformed body ×3, stream reassembly + `[DONE]`
+  + `finish_reason`, fragmented tool_call `arguments` pass-through (raw
+  fragments, same index — reassembly is Phase 3's job), CRLF / comment lines /
+  trailing line without newline, a `data:` payload split across two flushed
+  writes, malformed-data typed error, mid-stream Ollama error object.
+  `core/llm_live_test.go` adds a skip-safe smoke against the REAL
+  `qwen3.8:latest` (this machine's Ollama): Complete `"pong"`, Stream 13
+  text bytes, 3.85 s — the doubles and the real wire agree on what matters.
+- **Issues:**
+  1. **Method declared without `()`:** I wrote `func (w wrappedMessage)
+     message Message` (field syntax, not method syntax) — gofmt's diagnostics
+     were baffling ("expected '(', found Message") while the region *looked*
+     legal and brace-balance was zero. Root cause: one missing `()`. Locked
+     in: Go method declarations always carry the empty parameter list.
+  2. **Hand-rolled JSON test payloads — three separate failures, all in MY
+     payloads, not the client:** off-by-one braces in the content-as-array
+     response; the same off-by-one in the tool-fragment stream (extra `]`
+     before `finish_reason`); and a missing escape in a *split* payload (two
+     halves that don't concatenate to valid JSON). Even my python-generated
+     fixer script had the same structural error the first time — the nested
+     `function:{}` shape inside a tool_call chunk genuinely fights
+     eyeballing. Standard now: generate test JSON payloads with
+     `python3 -c 'import json; print(json.dumps(…))'` and paste, never type
+     nested payloads by hand.
+  3. **`%q` escaping in test failure output misled the diagnosis:** the client
+     correctly emitted `y": "mqtt"}`, but the failure text showed `"y\":
+     \"mqtt\"}"`, which I read as "client double-escaped". It wasn't — my
+     ASSERTION expected a 4-char string with a stray quote instead of the
+     12-char fragment. Don't eyeball-compare %q output against raw literals;
+     `cat -A` the file.
+  4. Minor Go ergonomics: slices only compare to nil
+     (`reflect.DeepEqual` for the rest); a helper that calls `t.Errorf`
+     must take `*testing.T`; `Stream` returns a single value; a nil `emit`
+     can't be passed through a call site expecting `func(StreamChunk)`.
+- **Time taken:** ~2.5 h in-session (client ~40 min; tests + debugging
+  ~1 h 30 min, the JSON-payload saga is most of it; live smoke <1 min;
+  plan/report/commit ~20 min).
+- **Difficulty read:** low-to-moderate, with one genuinely fiddly sub-part.
+  The client is boring stdlib and the Rust reference made porting nearly
+  mechanical (same shapes, same strings). Real cost: (a) the per-call
+  wire-parity archaeology — Python has TWO clients with different knob sets
+  (D9) — and (b) SSE test fixtures, the one place in this app where
+  hand-written JSON is actively dangerous. For the production comparison:
+  Go's SSE surface needed no second attempt once payloads stopped being
+  typed by eye; the Rust equivalent (serde per-payload deserialization)
+  scores about level here — the difficulty lives in the fixtures, not the
+  language.
