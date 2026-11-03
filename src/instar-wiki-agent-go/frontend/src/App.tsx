@@ -22,8 +22,36 @@ function App() {
     const [draft, setDraft] = useState("");
     const finalRef = useRef<{text: string}>({text: ""});
 
+    // e2e probe (Phase 4, step 15): every raw event is logged to the
+    // webview console (step 15 literal) and, when the vite dev server
+    // serves a `frontend/e2e.json` with {q, capture}, one turn is fired
+    // on load and each event is POSTed (sequentially, so capture order =
+    // wire order) so the UI→Go→Ollama→UI round-trip is assertable
+    // headlessly. Disposable — Phase 5 replaces this file.
+    const captureRef = useRef<string | null>(null);
+    const captureQueue = useRef<Promise<unknown>>(Promise.resolve());
+
+    function capture(e: AgentEvent) {
+        if (!captureRef.current) {
+            return;
+        }
+        captureQueue.current = captureQueue.current.then(
+            () =>
+                fetch(captureRef.current as string, {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify(e),
+                    keepalive: true,
+                }).catch(() => {
+                    /* capture is best-effort */
+                }),
+        );
+    }
+
     useEffect(() => {
         return transport.subscribe((e: AgentEvent) => {
+            console.log("[wiki-agent event]", JSON.stringify(e));
+            capture(e);
             switch (e.kind) {
                 case "status":
                     setCue(e.code === "search" ? "Searching the wiki" : "Thinking");
@@ -60,18 +88,40 @@ function App() {
         });
     }, []);
 
-    async function send() {
+    async function runQuery(query: string) {
+        setBusy(true);
+        setCue("Thinking");
+        setBubbles((prev) => [...prev, {role: "user", text: query}]);
+        finalRef.current = {text: ""};
+        await transport.send(query);
+    }
+
+    function send() {
         const q = draft.trim();
         if (!q || busy) {
             return;
         }
         setDraft("");
-        setBusy(true);
-        setCue("Thinking");
-        setBubbles((prev) => [...prev, {role: "user", text: q}]);
-        finalRef.current = {text: ""};
-        await transport.send(q);
+        void runQuery(q);
     }
+
+    // e2e auto-fire: fire once on load when the probe config is present.
+    useEffect(() => {
+        fetch("./e2e.json", {cache: "no-store"})
+            .then((res) => (res.ok ? res.json() : null))
+            .then((cfg: {q?: string; capture?: string} | null) => {
+                if (!cfg || typeof cfg.q !== "string" || !cfg.q.trim()) {
+                    return; // no probe config — normal interactive mode
+                }
+                if (typeof cfg.capture === "string") {
+                    captureRef.current = cfg.capture;
+                }
+                void runQuery(cfg.q.trim());
+            })
+            .catch(() => {
+                /* no probe config — normal interactive mode */
+            });
+    }, []);
 
     return (
         <div id="App">

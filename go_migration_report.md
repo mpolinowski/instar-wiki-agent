@@ -268,3 +268,94 @@ Every phase closes with: green gate → plan ticked → report entry → commit.
   dispatch loop more explicit and the named-return trap structurally
   impossible; the evaluator wire difficulty is language-agnostic — it
   lives in the model, not the runtime.
+
+## Phase 4 — Wails wiring
+- **Date:** 2026-11-03
+- **What shipped:** `app.go` now carries the whole Phase 4 surface:
+  `StreamQuery` with the single-run guard (Rust `RunSlot` semantics verbatim —
+  token slot claimed on start, **released by the run's own goroutine** so a
+  destroyed webview can't wedge it; second call refused with the Rust Busy text
+  "a query is already running; please wait for it to finish"; rejection, never
+  abort), `StopQuery()` (new — cancels the in-flight run; idle call → "no query
+  is running"; no Rust equivalent to mirror, semantics documented), `OpenURL(u)`
+  (http(s)-only, else the Rust `Refused` text verbatim; then
+  `runtime.BrowserOpenURL`), `shutdown(ctx)` wired to Wails `OnShutdown`
+  (cancels the active run). `NewApp` honors `LLM_BASE_URL` (`.env.example` key)
+  as a shell-level override so the smoke could hit a dead endpoint without
+  touching the real Ollama — Phase 8's Settings supersede it. Frontend harness
+  (`App.tsx`, disposable Phase 5 target): every raw event now logged to the
+  webview console (step 15 literal) + optional `frontend/e2e.json`
+  `{q, capture}` probe — auto-fires one turn on load and POSTs events to a
+  local capture hook through a sequential queue (capture order = wire order) —
+  the Rust track's headless `?e2e=1` concept, re-derived for Wails because
+  Wails has no queryable window URL (the probe reads a dev-served file
+  instead).
+- **Live evidence (both exit-criterion halves):**
+  - Round-trip, real `qwen3.8:latest` on local Ollama, EN query "What does the
+    MQTT broker do?": **574 events, in order** — `status:thinking` →
+    `status:search` ×2 → 569 `token`s → `done` (2 278-char answer);
+    **token-join byte-equal to the `done` text**; zero events after the
+    terminal. This is the UI → Go → Ollama → UI path over the real Wails bridge
+    (bound `StreamQuery` + `EventsOn`), not the engine harness.
+  - Ollama-down (`LLM_BASE_URL=http://127.0.0.1:9`): `status:thinking` →
+    `error "Ollama unreachable at http://127.0.0.1:9: Post …: dial tcp
+    127.0.0.1:9: connect: connection refused"`; app kept running (verified
+    alive afterwards). Cross-checked against Python's `evaluator_node`: a
+    transport refusal fails fast in BOTH (the 3-attempt budget is for malformed
+    answers, not connection errors) — so the fast-fail error event is parity,
+    not a divergence.
+  - Transcripts saved: `tests/ab_artifacts/go_phase4/go_phase4_events_{1,2}.log`
+    (gitignored like the sibling A/B artifacts) + `/tmp/opencode/` copies.
+- **Issues hit & fixed:**
+  1. **`BrowserOpenURL` returns nothing** — I wrote
+     `return wailsruntime.BrowserOpenURL(…)`; the compiler's "no value used as
+     value" caught it instantly. Same for **`OnShutdown` expecting
+     `func(ctx context.Context)`**, not `func()`. Both one-liners; the compiler
+     is the source of truth, not memory of another framework's callback shapes.
+  2. **Default GOPROXY times out on this machine** — first gate run died on
+     `proxy.golang.org` (i/o timeout). Baseline (go_migration.md §2) already
+     carried the answer: `GOPROXY=https://goproxy.cn,direct`. Set it per
+     command; the module cache then populated and every subsequent run was fast.
+  3. **Wails v2.17 dev-server host guard** — first `wails dev` run booted, but
+     the webview's requests (Host `wails.localhost:34115`) were rejected with
+     "set WAILS_DEV_ALLOWED_HOSTS to trust additional hostnames". Read the
+     guard in the vendored source (`v2/internal/frontend/devserver/
+     host_guard.go`): localhost + bind address are trusted by default,
+     everything else via the env var. `WAILS_DEV_ALLOWED_HOSTS=wails.localhost`
+     fixed it. Documented in `main.go`. (First `wails dev` on this track —
+     Phases 0–3 verified `wails build`, never dev.)
+  4. **CORS on the capture hook** — events never arrived; the Wails webview is
+     a real browser, so the JSON `Content-Type` POST from the webview origin
+     needed an OPTIONS preflight answer + `Access-Control-Allow-Origin`, which
+     the naive Python hook didn't serve. Tauri's webview doesn't enforce this —
+     which is why the identical Rust probe worked without it. A Wails-track
+     dev-loop gotcha the Rust track never paid.
+  5. **Capture-hook process hygiene, my own foot-shots ×3:** (a) deleting the
+     log file while the capture server held it open wrote events to an unlinked
+     inode (restarted server fresh); (b) `pkill -f <pattern>` matched my own
+     bash wrapper twice and killed my own shell — from now on: `fuser -k
+     PORT/tcp` for servers, and the bracket trick (`pgrep -f "foo[.]py"`)
+     whenever a pattern text can appear in the running command line.
+  6. **Hand-typed condition logic in the TS probe** — my first `App.tsx` probe
+     edit shipped a mangled `if` condition and a stray `captionUrl` leftover;
+     caught by re-reading before building. Same discipline as the Go side:
+     don't ship a branch you haven't re-read.
+- **Time taken:** ~2 h 20 min active this session (app.go + main.go ~25 min;
+  compile loop incl. both API-shape errors ~15 min; `wails build` + bindings
+  ~5 min incl. GOPROXY detour; harness probe + e2e.json design ~30 min;
+  smoke round-trip + both down-case runs ~50 min, mostly the dev-guard and CORS
+  detours; plan tick + report ~15 min).
+- **Difficulty read:** easy on the Go, moderate on the ecosystem. The
+  wiring itself (guard, cancel, opener) is ~90 lines over two files and the
+  two compile errors were the only Go-side surprises. The real cost was the
+  **headless-smoke problem** — proving the UI→Go→Ollama→UI path with nobody at
+  the window — and paying two Wails-specific taxes the Rust track's Tauri
+  didn't charge (dev host guard, webview CORS) because Wails ships a real
+  browser where Tauri ships a permissive one. For the production comparison:
+  Go's IPC surface (goroutine + `context.WithCancel` + `sync.Mutex` slot) is
+  the cheapest of the three tracks so far to reason about — no async runtime,
+  no managed-state plumbing, no macro-generated visibility rules (cf. the
+  Rust track's Phase 4, where every error was a Tauri macro/ecosystem edge).
+  The counter-entry: Wails gives you fewer guarantees, so the tripwire that
+  catches the Rust compiler's edges (tests) is the only thing standing between
+  you and a shipped `return` of a zero-value function — and it did, here.

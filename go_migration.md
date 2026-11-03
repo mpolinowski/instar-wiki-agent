@@ -556,17 +556,60 @@ bindings expose `StreamQuery` only.
     pages). Evaluator succeeded on the first attempt in BOTH runs (after the
     wire fix above).
 
-### Phase 4 — Wails wiring (~½ day)
+### Phase 4 — Wails wiring (~½ day) (✅ 2026-11-03)
 13. `app.go`: `StreamQuery` (goroutine + single-run guard + `context` cancel on
     `StopQuery()` and `shutdown()`), `OpenURL(u string)` via
     `runtime.BrowserOpenURL`; remove `Greet`; keep `OnStartup` saving the ctx.
+    — **done (2026-11-03).** `app.go` is the full Phase 4 surface: `StreamQuery`
+    claims the slot (`runCtx` derived via `context.WithCancel` from the app ctx),
+    spawns the run goroutine, and releases the slot **from inside the goroutine**
+    (token match) so a destroyed webview can't wedge it — the Rust track's
+    RunSlot semantics verbatim, second call refused with the **Rust Busy text**:
+    "a query is already running; please wait for it to finish" (rejection, never
+    abort). New: `StopQuery()` (cancels the in-flight run; "no query is running"
+    when idle — no Rust equivalent, documented) and `OpenURL(u)` — http(s)
+    only, else the Rust `Refused` text verbatim ("Refused: only http(s) URLs may
+    be opened (got …)"), then `runtime.BrowserOpenURL`; `shutdown(ctx)` (Wails
+    `OnShutdown`) cancels the active run. `Greet` already gone (Phase 1). One
+    shell-level addition: `NewApp` honors `LLM_BASE_URL` (key per `.env.example`)
+    so the smoke could point the app at a dead endpoint without touching the
+    real Ollama — Phase 8's typed Settings supersede it.
 14. Bindings regenerate automatically (`wailsjs/go/main/App.*`) — verify the
     generated `StreamQuery` import lands in `agent.ts`.
+    — **done (2026-11-03).** `wails build` regenerated
+    `frontend/wailsjs/go/main/App.{js,d.ts}` with all three bound methods
+    (`OpenURL`, `StopQuery`, `StreamQuery`); `agent.ts` still imports
+    `StreamQuery` from exactly that path (frozen Phase 1 contract, unchanged).
 15. Smoke: one `wails build`, run the window, send a question through the still
    -stub UI's console hook (or a temporary `window.ask()` debug button) and
     watch `EventsOn` print raw events in the webview console.
     *Exit criterion: live query round-trips UI → Go → Ollama → UI with streamed
       text; Ollama-down case shows a readable error event, no crash.*
+    — **done (2026-11-03), both halves green.** `wails build` green (13.1 s;
+    final-state re-run 2.5 s). The Rust track's headless approach was ported to
+    the Phase 1 harness (`App.tsx`): it now logs every raw event to the webview
+    console (step 15 literal) and, when `frontend/e2e.json` (untracked) carries
+    `{q, capture}`, **auto-fires one turn on load** and POSTs each event to the
+    capture hook (sequential queue ⇒ capture order = wire order). The hook
+    (`/tmp/opencode/go_phase4_capture.py`) needed **CORS** (OPTIONS preflight +
+    `Access-Control-Allow-Origin`) because Wails' webview is a real browser —
+    Tauri's is not, which is why the Rust probe worked without it. Dev quirk:
+    Wails v2.17's dev-server host guard rejects the webview's
+    `wails.localhost` origin unless `WAILS_DEV_ALLOWED_HOSTS=wails.localhost` —
+    documented in `main.go`. Live round-trip (EN query "What does the MQTT
+    broker do?", real `qwen3.8:latest` on local Ollama): 574 events in order —
+    `status:thinking` → `status:search` ×2 → 569 `token`s → `done` (2 278-char
+    answer; **token-join byte-equal to the `done` text**); zero events after the
+    terminal. Ollama-down half (`LLM_BASE_URL=http://127.0.0.1:9`):
+    `status:thinking` → `error "Ollama unreachable at http://127.0.0.1:9: Post
+    …: dial tcp 127.0.0.1:9: connect: connection refused"` — readable text,
+    fast-fail matches Python's `evaluator_node` (the 3-attempt budget is for
+    malformed answers, not transport refusal), app kept running (no crash).
+    Transcripts: `tests/ab_artifacts/go_phase4/go_phase4_events_{1,2}.log`
+    (gitignored, as the sibling A/B artifacts) + `/tmp/opencode/` copies.
+    *Exit criterion: met.* Green gate: gofmt clean, `go build` green,
+    `go vet` green, `go test -count=1 ./core/...` green (no core behavior
+    changed), `wails build` green, bindings + `agent.ts` verified.
 ### Phase 5 — React UI port (~1–2 days)
 16. `theme.css` tokens + base layout (centered column, header, scrollable
     thread, pinned composer); drop boilerplate sample CSS/markup; self-host the
