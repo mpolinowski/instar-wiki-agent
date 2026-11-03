@@ -155,3 +155,116 @@ Every phase closes with: green gate → plan ticked → report entry → commit.
   typed by eye; the Rust equivalent (serde per-payload deserialization)
   scores about level here — the difficulty lives in the fixtures, not the
   language.
+
+## Phase 3 — Agent engine + tools + live end-to-end
+- **Date:** 2026-11-03
+- **What shipped:** `core/evaluator.go` (3-attempt language step, exact
+  retry/fallback/`RuntimeError` text), `core/agent.go` (`RunStream` —
+  `status:thinking` → evaluator → ReAct loop → `done|error` — plus the
+  per-chunk event rule and `dispatch` loop-back), `core/tools.go` (search
+  ES mapping + scrape), `core/html.go` (x/net/html tokenizer port of the
+  HTMLParser skip logic), `core/messages.go` (typed message assembly),
+  `core/engine_test.go` (all 11 engine cases a)–k) with script LLM + HTTP
+  doubles), `core/tools_test.go`, `core/schema_test.go` (byte pins),
+  `core/parity_test.go` (live Python cross-check, extended to the FULL
+  evaluator wire), `cmd/console` (exit harness).
+- **Issues run into:**
+  1. **Go ASI bite — `return (` across lines:** in test helpers, a
+     `return\n(expr)` group got parsed as `return` + bare statement —
+     "missing argument" errors at positions far from the cause. Fix:
+     single-line returns for compound expressions; don't trust error
+     positions, trust the line that's ACTUALLY named.
+  2. **x/net/html API:** `Tokenizer.Tokenize()` doesn't exist in this Go
+     toolchain — it's `Next()` + `Token()` (with `NextFragment()` for raw
+     text). Read the doc, not the memory.
+  3. **`floatPtr` redeclaration:** first pass declared it in evaluator.go;
+     the canonical home is `core/agent.go` (next to `LlmOptions`). One
+     definition, one owner.
+  4. **`inspect.getsource` on a LangChain `StructuredTool`:** the parity
+     test needs the FUNCTION source, so `.func` is required on the bound
+     method, not the object. (Caught when the regex anchored against
+     nothing.)
+  5. **RuntimeError literal regex in `parity_test.go`:** the failure
+     message contains apostrophes and parens; anchoring the regex on the
+     full string matched nothing after a single-character drift. Fixed by
+     comparing the constant directly against Python's literal string —
+     regex is the wrong tool for byte-parity.
+  6. **Non-int / negative `limit` divergence (documented, not fixed):**
+     Python's `pydantic` rejects non-int and negative limits with a
+     `ValidationError`; Go's `map[string]any` `args["limit"]` is `any`, so
+     I clamp `<0 → 0` and let non-numeric pass through as the default
+     (`5`). Both behaviors are reachable; the wire text differs. Pinned in
+     `tools_test.go` with a comment pointing to this choice. Acceptable
+     because the model is instructed to send an integer; not acceptable for
+     a public API — noted for a future hardening pass.
+  7. **`bindLanguage` named-return trap — the one REAL engine bug caught
+     by tests:** `func (a *Agent) bindLanguage(lang string) (language,
+     wikiBase, wikiAPI string, err error)` with `return language, a.DE.Base,
+     …` in the German branch — where `language` was the UNASSIGNED named
+     return (the BLANK identifier), not the local `lang`. Go happily
+     returned `language = ""`, the German branch silently fell through, and
+     the caller got the RIGHT endpoints with the WRONG prompt (English
+     default under a German query). The German test caught it on the first
+     run (system-prompt drift: "Always answer in English" under a German
+     query). Fix: return `lang` explicitly. This is a language-level trap
+     with no Python equivalent; Go rewards the discipline of never
+     shadowing a named return.
+  8. **Evaluator wire divergence (D3 overturned by live evidence):** the
+     plan's adapted evaluator (`set_language` tool + `tool_choice:"required"`
+     + 1 property) was empirically BROKEN — `qwen3.8` answered
+     `{"language": …}` only, which the (pydantic-parity-correct) 3-field
+     validator rejected 0/3 → exhaustion error. Captured the real LangChain
+     wire (local capture server + `evaluator_node`): `bind_tools(
+     [model_schema])` sends the pydantic CLASS NAME as tool name, `""`
+     function description, all THREE required properties with verbatim
+     field descriptions, NO `tool_choice`. `EvaluatorToolSchema` now
+     byte-exact (schema pin pasted verbatim from a live
+     `convert_to_openai_tool(model_schema)` dump; `parity_test.go` §4 now
+     re-derives the FULL shape live — the old partial pin was the tripwire
+     that went quiet); `runEvaluator` drops `tool_choice`. Same schema
+     live: 6/6. **The schema AND its behavior are the parity contract —
+     "we adapted the schema so the model would call it more reliably" is a
+     bug, not a feature, when the Python runtime calls it fine.**
+  9. **Dead `httpGet` in `core/http.go`:** I'd ported Python's `_http_get`
+     as a shared helper in Phase 2; Phase 3's tools needed different error
+     shapes (model-visible `HTTP {status}: {body}` in `tools.go`, vs the
+     LLM client's `LLM API error: …`). Removed the dead helper; kept
+     `readAllLossy`/`fixUtf8` (both used by `llm.go`).
+  10. **`collapseWhitespace` single-rune + trailing-run fix:** the
+     first port treated each run of whitespace as a replacement group
+     without remembering the FIRST rune (so a lone `\t` collapsed to
+     nothing instead of to a single space, and a trailing run of spaces
+     at the end of a string was over-collapsed). Fixed with a "first rune
+     of the run is remembered, the rest are dropped" pass. Pinned with a
+     BOM-prefixed fixture and a trailing-whitespace case.
+  11. **My test expectation: `runEvents` call-count (j, k):** the
+     text-fallback cases expected 1 LLM call; it's 2 (ONE evaluator
+     attempt + the agent's first turn). My harness's `callCount` is the
+     source of truth — read it, don't guess. (Same for the `http.Error`
+     `\n` case: `http.Error(w, "boom", 500)` writes `"boom\n"`, so the
+     assertion expected the wrong bytes; switch to `w.WriteHeader(500);
+     io.WriteString(w, "boom")` so the error text under test is exactly
+     what the code will see.)
+  12. **`schema_test.go` stray-quote typo:** my first hand-typed
+     `want` string had a doubled quote (`''` vs `'`) in the
+     `wiki_base`/`wiki_api` description. Fixed by pasting the
+     Python-`json.dumps`-generated literal verbatim — never type byte-pins
+     by eye. (Third time this class of bug bit; the standard is now:
+     generate test JSON with Python and paste, don't type.)
+- **Time taken:** ~5 h in-session (engine + tools ~1 h 30 min; the
+  `set_language` saga ~1 h — live capture, rewrite, test re-basing, live
+  re-verify; engine tests ~1 h, most of it the `bindLanguage` trap and the
+  call-count re-derivations; schema/parity rebase ~30 min; live harness +
+  wails build ~15 min; plan/report/commit ~15 min).
+- **Difficulty read:** moderate, with one genuinely nasty sub-part and one
+  real design lesson. The engine itself (loop + events + dispatch) is
+  straightforward Go once the per-chunk rule is pinned; the two hard parts
+  are (a) the **evaluator wire** — the one place where "parity" is not a
+  style choice but a functional requirement, because the model's behavior
+  is a function of the schema it sees — and (b) **Go named-return
+  shadowing**, which is a language-level trap with no Python equivalent and
+  which cost a real (caught-by-tests, not in production) bug. For the
+  production comparison: Rust's `match` + `impl Trait` would make the
+  dispatch loop more explicit and the named-return trap structurally
+  impossible; the evaluator wire difficulty is language-agnostic — it
+  lives in the model, not the runtime.

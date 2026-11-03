@@ -441,12 +441,44 @@ bindings expose `StreamQuery` only.
 7. Port `evaluator_node` → `runEvaluator(query) (language, endpoints)`:
    `set_language`-style tool + `tool_choice:"required"`, exact prompt and enum
    values, **derived-endpoints** rule (§4.4).
+   — **done (2026-11-03), wire shape corrected against live evidence.**
+   `core/evaluator.go`: 3-attempt budget (Python `range(3)`), accepts both
+   answer shapes (tool call validated 1:1 against the pydantic parity rules —
+   3 required fields — and the `de`/`en` text fallback), per-attempt
+   transport-error retry (Python `continue`), exact `RuntimeError` message
+   verbatim. **Wire divergence found + fixed (supersedes plan D3):** the
+   adapted `set_language` tool + `tool_choice:"required"` + 1 property made
+   `qwen3.8` answer `{"language": …}` ONLY → rejected 0/3 by the
+   (pydantic-parity-correct) 3-field validator → exhaustion error live.
+   Captured the real LangChain wire (capture server + `evaluator_node`):
+   `bind_tools([model_schema])` sends the pydantic CLASS NAME as tool name,
+   `""` function description, all THREE required properties with the
+   verbatim field descriptions, NO tool_choice. `EvaluatorToolSchema` is now
+   byte-exact (pinned in `schema_test.go` against a Python-`json.dumps`
+   literal, re-derived LIVE for the full shape by `parity_test.go` §4). Same
+   schema live: 6/6 evaluator successes (6/6 in Python as well).
 8. Port `agent_node` → one streamed call, per-invocation tool schemas
    (`search_instar_wiki` exposes only `query`+`limit` with the same docstring;
    `scrape_wiki_page` as-is), fresh system prompt per call
    (`BASE_SYSTEM_PROMPT` + "Always answer in {language}").
+   — **done (2026-11-03).** `core/agent.go` `streamTurn`: one streaming
+   `Complete`→`Stream` call per agent turn with the per-call schema set for
+   THAT tool pair (search `query`+`limit` only — endpoints never model-visible;
+   scrape as-is); fresh system prompt per call — `SystemPrompt(language)` =
+   `BASE_SYSTEM_PROMPT` + ` Always answer in {German|English}.` + the `\n`
+   segment join (byte-pinned vs live `_system_prompt` in `parity_test.go`;
+   camera/codebase segments land Phase 8/9).
 9. Port `tool_node` → dispatch loop with `ToolMessage` (`tool_call_id` echo),
    exact not-found/failure strings; loop-back = the Python conditional edge.
+   — **done (2026-11-03).** `core/agent.go` `dispatch`: decode raw arguments →
+   run named tool → on failure the EXACT model-visible text back into the
+   conversation: `Tool not found: {name}` (unknown name, loop continues),
+   `Tool call failed: {err}` (tool-level failure — model sees it, no crash);
+   `ToolMessage` echoes the `tool_call_id`; loop-back = the Python conditional
+   edge. Per-chunk event rule (§4.4 / `_iter_answer_events` L944–964): a
+   chunk with a tool decision → ONE `status:search` (no dedup), a chunk with
+   assistant text → `token` (even mixed chunks — the first non-empty field
+   wins per chunk, no merging).
 10. Port `tools.go`: ES `GET …?q=` + hit mapping (title / score rounded 3 /
     description ≤700 / `url = wiki_base+sublink1` or null) + `"No wiki pages
     found for: …"`; scraper with URL whitelist, skip-tag set
@@ -454,16 +486,75 @@ bindings expose `StreamQuery` only.
     truncation. HTML extraction: `golang.org/x/net/html` tokenizer (already in
     the module graph via wails — promote to a direct require), mapped 1:1 onto
     Python's `HTMLParser` skip logic.
+    — **done (2026-11-03).** `core/tools.go`: search = `GET {api}?q=` with the
+    `User-Agent`, 20 s timeout, urllib-style `HTTP StatusText` error text
+    (pinned byte-exact in `tools_test.go` incl. the 199-status boundary); hit
+    mapping 1:1 (title / score rounded to 3 / description ≤700 / `url =
+    wiki_base+sublink` or null; 2 000-char truncation marker). scrape = URL
+    whitelist (scheme + host, `http→https` normalization pinned), skip-tag
+    set, **whitespace collapse = exact port of the Python `re.sub(
+    r"\s{2,}" …)` semantics** (Unicode `\s` via `unicode.IsSpace` + the BOM
+    trap `0xFEFF` is NOT `\s` in either engine — both keep it, pinned),
+    5 000-char truncation. HTML extraction: `golang.org/x/net/html`
+    `Tokenizer` (promoted to a direct `go.mod` require) mapped 1:1 onto
+    Python's `HTMLParser` skip logic (`html.go`). Limit parsing:
+    `float64/int` switch + `<0 → 0` clamp; **documented divergence** — Go
+    rejects non-int and negative limits differently than Python's
+    `ValidationError` (both rejected, texts differ; pinned + reported).
 11. `core/agent.go` top-level: `RunStream(query, emit func(AgentEvent))`
     producing **exactly** the Python event sequence including the
     "tool-decision chunk → `status:search`" rule; `Run(query) string` as the
     non-streaming wrapper (parity with `run_query`).
+    — **done (2026-11-03).** `core/agent.go` `RunStream`:
+    `status:thinking` → `runEvaluator` → agent/`streamTurn` loop →
+    `done: {answer}` where answer = `"".join(full)` — PLAIN CONCATENATION of
+    the token texts, byte-parity with Python's stream_query L1020 (verified:
+    a trailing space at the end of one chunk carries through, exactly as
+    Python's does); LLM/evaluator errors become `error` events with the
+    Rust-parity message strings (never a panic, never silent); ctx
+    cancellation respected between chunks. `Run(query) string` is the
+    non-streaming wrapper (drains `RunStream`, returns the `done` text) —
+    parity with `run_query`.
 12. Unit tests (scripted mock LLM): (a) direct answer, (b) search→answer,
     (c) search→scrape→answer, (d) tool error keeps loop alive, (e) zero answer
     text → `done("")`, (f) transport failure → `error`, (g) DE query selects DE
     endpoints.
+    — **done (2026-11-03).** `core/engine_test.go` — scripted LLM (queue:
+    call order = queue order, wire body captured per call) + HTTP doubles for
+    the two wiki endpoints — ALL 11 plan cases (a)–(k): (a) `e` direct, (b)
+    `s_text1` search→answer, (c) `s_scrape` search→scrape→answer (TLS double
+    asserted), (d) `s_toolfail` tool-failure feedback keeps the loop alive,
+    (e) `s_text2` zero-hit `done("")`, (f) 500 transport → `error "HTTP Error
+    500: Internal Server Error"` verbatim, (g) `ede` German → DE endpoints +
+    German system prompt, (h) `s_mixed` text-then-fallback, (i) `enotoken` raw
+    text (not JSON) → fallback, (j) `ejunk` junk → fallback, (k) `efallback`
+    text fallback after an invalid tool call — PLUS evaluator wire pin (name
+    `model_schema`, temp 0, top_p ABSENT, no tool_choice, exact system prompt,
+    `q`/`limit` args passed, per-tool schema forwarding in the agent step).
+    `core/tools_test.go` — search response mapping (all 6 hit fields, 199/200
+    boundary, 2 000-char truncation marker), limit parsing (float64/int/
+    non-int/negative), scrape (host/scheme whitelist + `http→https`
+    normalization, skip-tag set, BOM trap, 5 000-char truncation).
+    `core/schema_test.go` — byte-pinned wire schemas vs Python-`json.dumps`
+    literals (search, scrape, evaluator — the last pasted verbatim from a
+    live `convert_to_openai_tool(model_schema)` dump). `core/parity_test.go`
+    — LIVE re-derivation: every prompt constant, all three schemas, the
+    evaluator failure message, the contract strings, and the derived
+    endpoints, compared against the running Python package (fails with a
+    per-field drift report).
     *Exit criterion: core suite green **and** a `go run` console harness that
       runs one real Ollama query end-to-end and prints the event log.*
+    — **done (2026-11-03).** `go test -count=1 ./core/...` green (~5 s,
+    incl. the live parity suite). `cmd/console` — one-real-Ollama-
+    query harness, `go run ./cmd/console "<query>"`, both languages verified
+    end-to-end against `http://localhost:11434/v1` + `qwen3.8:latest`:
+    *"How do I configure MQTT publishing?"* → `status thinking` → `status
+    search` (×3) → token stream → `done` (6-step English answer, cites
+    `wiki.instar.com/en` 1440p/1080p MQTT pages). *"Wie richte ich MQTT
+    ein?"* → `status thinking` → `status search` (×4) → token stream →
+    `done` (German answer, cites `wiki.instar.com/de` MQTT + Home Assistant
+    pages). Evaluator succeeded on the first attempt in BOTH runs (after the
+    wire fix above).
 
 ### Phase 4 — Wails wiring (~½ day)
 13. `app.go`: `StreamQuery` (goroutine + single-run guard + `context` cancel on

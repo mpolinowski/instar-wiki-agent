@@ -18,14 +18,24 @@ func TestPythonParity(t *testing.T) {
 	pyBin := filepath.Join(root, ".venv", "bin", "python")
 
 	exp := map[string]any{
-		"base_prompt":      BaseSystemPrompt,
-		"camera_rules":     CameraSystemRules,
-		"codebase_rules":   CodebaseRules,
-		"evaluator_prompt": EvaluatorSystemPrompt,
-		"phase1_prompt_en": (&Agent{Search: NewSearchTool("https://wiki.instar.com/en", "https://search.instar.wiki")}).SystemPrompt(LanguageEnglish),
-		"search_schema":    SearchTool{}.Schema(),
-		"scrape_schema":    ScrapeTool{}.Schema(),
-		"evaluator_schema": EvaluatorToolSchema(),
+		"base_prompt":       BaseSystemPrompt,
+		"camera_rules":      CameraSystemRules,
+		"codebase_rules":    CodebaseRules,
+		"evaluator_prompt":  EvaluatorSystemPrompt,
+		"phase3_prompt_en":  (&Agent{}).SystemPrompt(LanguageEnglish),
+		"search_schema":     SearchTool{}.Schema(),
+		"scrape_schema":     ScrapeTool{}.Schema(),
+		"evaluator_schema":  EvaluatorToolSchema(),
+		"evaluator_failure": EvaluatorExhaustedMessage,
+		"contract_strings": []string{
+			"Search failed: ",
+			"No wiki pages found for: ",
+			"Refused: this tool only allows scraping pages from https://wiki.instar.com/",
+			"Scrape failed: ",
+			"... [truncated]",
+			"Tool not found: ",
+			"Tool call failed: ",
+		},
 	}
 	payload, err := json.Marshal(exp)
 	if err != nil {
@@ -108,25 +118,48 @@ if canon(convert_to_openai_tool(tool)) != canon(exp["search_schema"]):
 if canon(convert_to_openai_tool(a.scrape_wiki_page)) != canon(exp["scrape_schema"]):
     fails.append(("scrape_wiki_page schema", json.dumps(exp["scrape_schema"], sort_keys=True), json.dumps(convert_to_openai_tool(a.scrape_wiki_page), sort_keys=True)))
 
-# 4. The evaluator's language enum + field description: the Python
-#    model_schema values, verbatim in the Go schema.
-field = a.model_schema.model_fields["language"]
-enum_words = list(get_args(field.annotation))
-lang_prop = exp["evaluator_schema"]["function"]["parameters"]["properties"]["language"]
-if lang_prop.get("enum") != enum_words:
-    fails.append(("evaluator language enum", repr(lang_prop.get("enum")), repr(enum_words)))
-if field.description != lang_prop.get("description"):
-    fails.append(("evaluator language field description", repr(lang_prop.get("description")), repr(field.description)))
-if exp["evaluator_schema"]["function"].get("name") != "set_language":
-    fails.append(("evaluator tool name", repr(exp["evaluator_schema"]["function"].get("name")), "set_language"))
+# 4. The evaluator's tool schema: the FULL wire shape of what LangChain
+#    sends (convert_to_openai_tool of the model_schema pydantic model) —
+#    name, the empty function description, all three properties with their
+#    verbatim field descriptions, and the three-field required list. A
+#    partial pin (enum + one description only) went quiet while the Go
+#    schema still diverged from the live wire; this is the whole shape.
+eval_tool = convert_to_openai_tool(a.model_schema)
+if canon(eval_tool) != canon(exp["evaluator_schema"]):
+    fails.append(("evaluator tool schema", json.dumps(exp["evaluator_schema"], sort_keys=True), json.dumps(eval_tool, sort_keys=True)))
 
-# 5. Phase-1 prompt invariant: the Go phase-1 assembly (base + language
-#    line) must be an EXACT prefix of the Python _system_prompt — up to the
-#    "\n" that precedes the camera segment (which lands with Phase 8).
+# 5. Phase-3 prompt invariant: the Go assembly (base + language line + the
+#    trailing "\n") must be an EXACT prefix of Python's _system_prompt —
+#    the camera/command-reference/codebase segments land in Phases 8–9.
 state = {"query": "how do I set up MQTT?", "language": "English language"}
 full = a._system_prompt(state)
-if not full.startswith(exp["phase1_prompt_en"] + "\n"):
-    fails.append(("phase-1 system prompt prefix", repr(exp["phase1_prompt_en"])[:400], repr(full)[:400]))
+if not full.startswith(exp["phase3_prompt_en"]):
+    fails.append(("phase-3 system prompt prefix", repr(exp["phase3_prompt_en"])[:400], repr(full)[:400]))
+
+# 6. The evaluator's last-resort failure message: concatenate the string
+#    literals of the raise RuntimeError(...) in evaluator_node's source.
+src = inspect.getsource(a.evaluator_node)
+m = re.search(r"raise RuntimeError\((.*?)\n\s*\)", src, re.S)  # closing paren on its own line (the literal itself contains '(' / ')')
+if not m:
+    fails.append(("evaluator failure message", "raise RuntimeError(...) not found in evaluator_node", src[-300:]))
+else:
+    joined = "".join(re.findall(r'"([^"]*)"', m.group(1)))
+    if exp["evaluator_failure"] != joined:
+        fails.append(("evaluator failure message", repr(exp["evaluator_failure"])[:400], repr(joined)[:400]))
+
+# 7. Model-visible contract strings: each Go constant must appear verbatim
+#    in the Python source that raises it (search/scrape tools + tool_node).
+#    (The @tool decorator wraps the function in a StructuredTool — unwrap.)
+def src_of(f):
+    try:
+        return inspect.getsource(f)
+    except TypeError:
+        return inspect.getsource(f.func)
+
+tool_source = src_of(a.make_search_tool) + src_of(a.scrape_wiki_page) + src_of(a.tool_node)
+for s in exp["contract_strings"]:
+    if s not in tool_source:
+        fails.append(("contract string", repr(s), "not found in make_search_tool/scrape_wiki_page/tool_node source"))
 
 if fails:
     for name, go, py in fails:

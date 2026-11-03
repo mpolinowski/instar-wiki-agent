@@ -1,11 +1,29 @@
 package core
 
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
 // The two wiki tools. Parity rule (go_migration.md §4.4): the tool
 // docstrings/descriptions the model sees stay word-for-word with the Python
 // app's — the schemas below are the EXACT wire shape the Python runtime
 // sends to Ollama (verified with langchain_core's convert_to_openai_tool;
 // schema_test.go pins the marshalled JSON, parity_test.go re-derives it
 // from the Python package and fails on any drift).
+//
+// The tool OUTPUTS (the strings the model reads on the next call) follow
+// the same rule: exact Python message strings and the same json.dumps
+// layout (see dumpsLikePython).
 
 // SearchTool is the language-bound wiki search tool (parity with
 // make_search_tool): the endpoints are baked in at construction and never
@@ -13,11 +31,12 @@ package core
 type SearchTool struct {
 	APIBase  string
 	WikiBase string
+	HTTP     *http.Client // nil ⇒ http.DefaultClient; tests double the wire
 }
 
 // NewSearchTool binds one language pair's endpoints into the tool.
 func NewSearchTool(apiBase, wikiBase string) SearchTool {
-	return SearchTool{APIBase: apiBase, WikiBase: wikiBase}
+	return SearchTool{APIBase: apiBase, WikiBase: wikiBase, HTTP: http.DefaultClient}
 }
 
 // Schema is the model-visible tool schema, byte-exact with the Python
@@ -49,15 +68,316 @@ func (SearchTool) Schema() map[string]any {
 	}
 }
 
-// Run executes one search call with the decoded JSON arguments.
-// (Full port in Phase 3 — the exact error strings "Search failed: …" /
-// "No wiki pages found for: …" are the model-visible contract.)
+// Run executes one search call with the decoded JSON arguments. Parity
+// with make_search_tool's body: `?q=` on the api base, hits[:limit], the
+// four-field hit mapping, `json.dumps(results, ensure_ascii=False,
+// indent=2)` output, and the model-visible error strings
+// ("No wiki pages found for: …" / "Search failed: …") — all returned as
+// the tool's NORMAL return (Python catches its own exceptions in there;
+// only truly unexpected failures surface as a Go error).
 func (s SearchTool) Run(args map[string]any) (string, error) {
-	return "", notImplemented("search_instar_wiki lands in Phase 3")
+	query, _ := args["query"].(string)
+	limit := 5
+	switch v := args["limit"].(type) {
+	case float64: // the JSON wire path (decodeToolArgs) always yields float64
+		limit = int(v)
+	case int: // defensive: in-Go callers may build arg maps with int literals
+		limit = v
+	}
+	if limit < 0 {
+		// Python (pydantic) would reject a negative limit; Go clamps to zero
+		// instead of panicking in the hits[:limit] slice below.
+		limit = 0
+	}
+	body, err := httpFetch(s.HTTP, s.APIBase+"?q="+url.QueryEscape(query))
+	if err != nil {
+		return "Search failed: " + err.Error(), nil
+	}
+	var resp struct {
+		Hits *struct {
+			Hits []map[string]json.RawMessage `json:"hits"`
+		} `json:"hits"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return "Search failed: " + err.Error(), nil
+	}
+	if resp.Hits == nil || resp.Hits.Hits == nil {
+		// Parity: data["hits"]["hits"] raises KeyError('hits') → the
+		// except branch formats str(KeyError) = 'hits' (single quotes).
+		return "Search failed: 'hits'", nil
+	}
+	hits := resp.Hits.Hits
+	if limit < len(hits) {
+		hits = hits[:limit]
+	}
+	if len(hits) == 0 {
+		return "No wiki pages found for: " + query, nil
+	}
+	results := make([]searchHit, 0, len(hits))
+	for _, hit := range hits {
+		src := map[string]json.RawMessage{}
+		if raw, ok := hit["_source"]; ok {
+			_ = json.Unmarshal(raw, &src)
+		}
+		h := searchHit{}
+		// title passes through as-is (string | null | … — Python does no
+		// type cast); missing ⇒ the explicit null of source.get("title").
+		if t, ok := src["title"]; ok {
+			h.Title = t
+		} else {
+			h.Title = json.RawMessage("null")
+		}
+		score := 0.0
+		if rawScore, ok := hit["_score"]; ok {
+			var f float64
+			if err := json.Unmarshal(rawScore, &f); err == nil {
+				score = f
+			}
+		}
+		h.Score = pyFloatJSON(math.Round(score*1000) / 1000) // round(x, 3)
+		if d, ok := src["description"]; ok {
+			var ds string
+			if err := json.Unmarshal(d, &ds); err == nil {
+				h.Description = runePrefix(ds, DescriptionMaxChars)
+			}
+		}
+		if sub, ok := src["sublink1"]; ok {
+			var sublink string
+			if err := json.Unmarshal(sub, &sublink); err == nil && sublink != "" {
+				full := s.WikiBase + sublink // sublink1 already starts with "/"
+				h.URL = &full
+			}
+		}
+		results = append(results, h)
+	}
+	out, err := dumpsLikePython(results)
+	if err != nil {
+		return "Search failed: " + err.Error(), nil
+	}
+	return out, nil
+}
+
+// searchHit is one mapped hit. Field ORDER is part of the contract:
+// Python dicts serialize in insertion order (title, score, description,
+// url), so a struct — not a map — is required for byte parity. score is a
+// json.Number because Python's json.dumps prints integral floats as "3.0"
+// while Go's default float marshaling would print "3".
+type searchHit struct {
+	Title       json.RawMessage `json:"title"`
+	Score       json.Number     `json:"score"`
+	Description string          `json:"description"`
+	URL         *string         `json:"url"`
+}
+
+// ---------------------------------------------------------------------------
+// shared helpers (parity primitives — byte behavior is the contract)
+// ---------------------------------------------------------------------------
+
+// dumpsLikePython renders JSON the way Python's
+// json.dumps(v, ensure_ascii=False, indent=2) does: two-space indent,
+// non-ASCII unescaped, NO trailing newline. (Go's Encoder appends "\n";
+// it is cut here since we emit an object, never a bare trailing-newline
+// string.)
+func dumpsLikePython(v any) (string, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		return "", err
+	}
+	return strings.TrimRight(buf.String(), "\n"), nil
+}
+
+// httpFetch is the port of _http_get: UA header, 20 s timeout, and the
+// urllib HTTPError text ("HTTP Error 500: Internal Server Error") on
+// non-2xx, plus Python's .decode("utf-8", errors="replace").
+func httpFetch(client *http.Client, target string) ([]byte, error) {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), HTTPTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", UserAgent)
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("HTTP Error %d: %s", resp.StatusCode, http.StatusText(resp.StatusCode))
+	}
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	return utf8Replace(raw), nil
+}
+
+// utf8Replace mirrors Python's .decode("utf-8", errors="replace").
+func utf8Replace(b []byte) []byte {
+	if utf8.Valid(b) {
+		return b
+	}
+	var sb strings.Builder
+	sb.Grow(len(b))
+	for i := 0; i < len(b); {
+		r, size := utf8.DecodeRune(b[i:])
+		if r == utf8.RuneError && size == 1 {
+			sb.WriteRune(utf8.RuneError)
+			i++
+			continue
+		}
+		sb.WriteRune(r)
+		i += size
+	}
+	return []byte(sb.String())
+}
+
+// runePrefix truncates to n CODE POINTS — Python's text[:700]. A byte
+// slice would corrupt multi-byte characters mid-string (and the model
+// reads this text).
+func runePrefix(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
+}
+
+// collapseWhitespace is the exact port of re.sub(r"\s{2,}", " ", …): runs
+// of TWO OR MORE whitespace chars become one space; a single whitespace
+// char passes through UNCHANGED (a lone \t stays \t — Python semantics).
+// (Parts are already stripped upstream, so no run can sit at the very end.)
+func collapseWhitespace(s string) string {
+	var sb strings.Builder
+	sb.Grow(len(s))
+	run := 0
+	var runChar rune // first rune of the current whitespace run
+	for _, r := range s {
+		if isSpaceLike(r) {
+			if run == 0 {
+				runChar = r
+			}
+			run++
+			continue
+		}
+		if run == 1 {
+			sb.WriteRune(runChar) // single char: untouched
+		} else if run > 1 {
+			sb.WriteRune(' ')
+		}
+		sb.WriteRune(r)
+		run = 0
+	}
+	if run == 1 {
+		sb.WriteRune(runChar)
+	} else if run > 1 {
+		sb.WriteRune(' ')
+	}
+	return sb.String()
+}
+
+func isSpaceLike(r rune) bool {
+	switch r {
+	case ' ', '\t', '\n', '\v', '\f', '\r':
+		return true
+	}
+	return r >= 0x85 && (r == 0x85 || r == 0xa0 || r == 0x1680 ||
+		(r >= 0x2000 && r <= 0x200a) || r == 0x2028 || r == 0x2029 ||
+		r == 0x202f || r == 0x205f || r == 0x3000)
+}
+
+// pyFloatJSON formats a float the way Python's json.dumps(round(x, 3))
+// prints it: minimal precision, but integral values keep their ".0"
+// (Python: 3.0 → "3.0"; Go's default: "3" — a byte difference in the
+// text the model reads).
+func pyFloatJSON(v float64) json.Number {
+	if v == math.Trunc(v) {
+		return json.Number(fmt.Sprintf("%.1f", v))
+	}
+	return json.Number(strconv.FormatFloat(v, 'f', -1, 64))
 }
 
 // ScrapeTool is the static scrape tool (parity with scrape_wiki_page).
-type ScrapeTool struct{}
+// AllowedHosts mirrors settings.wiki.scrape_hosts (derived from the two
+// wiki base hostnames); it is injectable so tests can run against an
+// in-process server. The refusal message is the exact Python string
+// regardless of which hosts are allowed — it is model-visible contract
+// text, not a config echo.
+type ScrapeTool struct {
+	AllowedHosts []string
+	HTTP         *http.Client // nil ⇒ http.DefaultClient
+}
+
+// NewScrapeTool builds the production tool (allowlist derived from the
+// configured wiki bases — parity with settings.wiki.scrape_hosts).
+func NewScrapeTool() ScrapeTool {
+	hosts := map[string]bool{}
+	for _, base := range []string{WikiBaseEN, WikiBaseDE} {
+		if u, err := url.Parse(base); err == nil && u.Hostname() != "" {
+			hosts[u.Hostname()] = true
+		}
+	}
+	allowed := make([]string, 0, len(hosts))
+	for h := range hosts {
+		allowed = append(allowed, h)
+	}
+	return ScrapeTool{AllowedHosts: allowed, HTTP: http.DefaultClient}
+}
+
+// scrapeRefusalMessage — verbatim Python return string (§4.4).
+const scrapeRefusalMessage = "Refused: this tool only allows scraping pages from https://wiki.instar.com/"
+
+// Run fetches a whitelisted wiki page and extracts visible text (skip-tag
+// set, whitespace fold, 5000-CODE-POINT truncation — the exact parity
+// sequence of scrape_wiki_page: allowlist → fetch → extract → join →
+// collapse → slice → suffix).
+func (s ScrapeTool) Run(args map[string]any) (string, error) {
+	uRaw, _ := args["url"].(string)
+	if !scrapeTargetAllowed(s.AllowedHosts, uRaw) {
+		return scrapeRefusalMessage, nil
+	}
+	body, err := httpFetch(s.HTTP, uRaw)
+	if err != nil {
+		return "Scrape failed: " + err.Error(), nil
+	}
+	text := collapseWhitespace(strings.Join(ExtractVisibleText(string(body)), " "))
+	if r := []rune(text); len(r) > ScrapeMaxChars {
+		return string(r[:ScrapeMaxChars]) + ScrapeTruncationSuffix, nil
+	}
+	return text, nil
+}
+
+// scrapeTargetAllowed is the port of _is_allowed_scrape_target: HTTPS only,
+// hostname in the allowlist, port absent or 443, no userinfo.
+func scrapeTargetAllowed(hosts []string, raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	if u.Scheme != "https" {
+		return false
+	}
+	inAllowlist := false
+	for _, h := range hosts {
+		if h == u.Hostname() {
+			inAllowlist = true
+			break
+		}
+	}
+	if !inAllowlist {
+		return false
+	}
+	if p := u.Port(); p != "" && p != "443" {
+		return false
+	}
+	return u.User == nil
+}
 
 // Schema is the model-visible tool schema, byte-exact with the Python
 // tool's (verbatim docstring, url only).
@@ -80,10 +400,4 @@ func (ScrapeTool) Schema() map[string]any {
 			},
 		},
 	}
-}
-
-// Run fetches a whitelisted wiki page and extracts visible text
-// (skip-tag set, whitespace collapse, 5000-char truncation — Phase 3).
-func (ScrapeTool) Run(args map[string]any) (string, error) {
-	return "", notImplemented("scrape_wiki_page lands in Phase 3")
 }

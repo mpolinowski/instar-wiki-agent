@@ -18,15 +18,12 @@ type App struct {
 	agent *core.Agent
 }
 
-// NewApp creates the app. Phase 1: the engine is built with the default
-// (English) wiki endpoints; the per-run endpoint choice arrives with the
-// evaluator in Phase 3 (the single source of truth is the evaluator
-// decision, §4.4).
+// NewApp creates the app. The engine carries both language pairs; the
+// per-run pair is the evaluator's decision (single source of truth, §4.4).
 func NewApp() *App {
 	return &App{
 		agent: core.NewAgent(
 			core.NewLlmClient(core.DefaultBaseURL, core.DefaultAPIKey),
-			core.NewSearchTool(core.SearchAPIEN, core.WikiBaseEN),
 		),
 	}
 }
@@ -55,7 +52,7 @@ func (a *App) StreamQuery(query string) error {
 		wailsruntime.EventsEmit(a.ctx, core.EventName, ev)
 	}
 	go func() {
-		if err := a.agent.RunStream(query, emit); err != nil {
+		if err := a.agent.RunStream(a.ctx, query, emit); err != nil {
 			emit(core.ErrorEvent(err.Error()))
 		}
 	}()

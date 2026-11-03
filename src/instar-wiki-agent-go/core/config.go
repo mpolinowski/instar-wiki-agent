@@ -130,17 +130,22 @@ const (
 	LanguageEnglish = "English language"
 )
 
-// EvaluatorToolSchema is the evaluator's wire schema (contract frozen in
-// Phase 1, plan §4.2 line: `with_structured_output` → plain tool call with
-// tool_choice:"required"): a set_language-style tool whose language enum is
-// the Python word-for-word enum and whose field description is the Python
-// model_schema field description, verbatim.
+// EvaluatorToolSchema is the BYTE-EXACT wire schema Python sends:
+// convert_to_openai_tool(model_schema) — the pydantic class name is the tool
+// name, the function description is "", and all THREE fields are required
+// model-visible properties with Python's verbatim descriptions.
+//
+// Live-model evidence (Phase 3 close-out): an adapted 1-property
+// "set_language" schema made qwen3.8 answer {"language": …} only, which the
+// (correct, pydantic-parity) validator then rejects on all 3 attempts.
+// The exact Python schema gets all three fields filled (6/6 runs). Parity
+// is the contract — schema AND behavior.
 func EvaluatorToolSchema() map[string]any {
 	return map[string]any{
 		"type": "function",
 		"function": map[string]any{
-			"name":        "set_language",
-			"description": "Report the language the user's query is being asked in.",
+			"name":        "model_schema",
+			"description": "",
 			"parameters": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -151,8 +156,20 @@ func EvaluatorToolSchema() map[string]any {
 							"Return 'German language' for German and 'English language' for " +
 							"everything else.",
 					},
+					"wiki_base": map[string]any{
+						"type": "string",
+						"description": "The wiki base URL used to build full page URLs: " +
+							"'" + WikiBaseDE + "' when the query is German, otherwise " +
+							"'" + WikiBaseEN + "'.",
+					},
+					"wiki_api": map[string]any{
+						"type": "string",
+						"description": "The Elasticsearch search endpoint: " +
+							"'" + SearchAPIDE + "' when the query is German, otherwise " +
+							"'" + SearchAPIEN + "'.",
+					},
 				},
-				"required": []string{"language"},
+				"required": []string{"language", "wiki_base", "wiki_api"},
 			},
 		},
 	}

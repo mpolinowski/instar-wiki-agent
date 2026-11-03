@@ -39,37 +39,23 @@ func TestScrapeToolSchemaWireShape(t *testing.T) {
 	}
 }
 
-// The evaluator's contract (plan: set_language-style tool + tool_choice
-// "required"): the enum must be the Python word-for-word values and the
-// field description the Python model_schema field description, verbatim.
+// The evaluator's contract: the EXACT Python wire schema
+// (convert_to_openai_tool of the model_schema pydantic model) — the class
+// name as tool name, empty function description, all three properties
+// with the verbatim Python field descriptions, all three required. The
+// byte form below is deterministic (Go marshals map keys alphabetically;
+// slices keep element order).
 func TestEvaluatorToolSchemaWireShape(t *testing.T) {
 	got, err := json.Marshal(EvaluatorToolSchema())
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	var m map[string]any
-	if err := json.Unmarshal(got, &m); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	fn := m["function"].(map[string]any)
-	if fn["name"] != "set_language" {
-		t.Errorf("name = %v, want set_language", fn["name"])
-	}
-	params := fn["parameters"].(map[string]any)
-	props := params["properties"].(map[string]any)
-	lang := props["language"].(map[string]any)
-	enum, ok := lang["enum"].([]any)
-	if !ok || len(enum) != 2 || enum[0] != "German language" || enum[1] != "English language" {
-		t.Errorf("enum = %v, want [German language English language]", lang["enum"])
-	}
-	wantDesc := "Decide what language the user's query is being asked in. " +
-		"Return 'German language' for German and 'English language' for " +
-		"everything else."
-	if lang["description"] != wantDesc {
-		t.Errorf("field description drift:\n got: %v\nwant: %v", lang["description"], wantDesc)
-	}
-	req, ok := params["required"].([]any)
-	if !ok || len(req) != 1 || req[0] != "language" {
-		t.Errorf("required = %v, want [language]", params["required"])
+	// Python-generated ground truth: json.dumps(convert_to_openai_tool(
+	// model_schema), sort_keys=True) compact (pasted verbatim — never typed
+	// by hand). parity_test.go re-derives it live from the Python package,
+	// so a settings change stays loud there instead of going quiet here.
+	want := `{"function":{"description":"","name":"model_schema","parameters":{"properties":{"language":{"description":"Decide what language the user's query is being asked in. Return 'German language' for German and 'English language' for everything else.","enum":["German language","English language"],"type":"string"},"wiki_api":{"description":"The Elasticsearch search endpoint: 'https://search.instar.wiki/wiki_de/_search' when the query is German, otherwise 'https://search.instar.wiki/wiki_en/_search'.","type":"string"},"wiki_base":{"description":"The wiki base URL used to build full page URLs: 'https://wiki.instar.com/de' when the query is German, otherwise 'https://wiki.instar.com/en'.","type":"string"}},"required":["language","wiki_base","wiki_api"],"type":"object"}},"type":"function"}`
+	if string(got) != want {
+		t.Fatalf("evaluator schema drift:\n got: %s\nwant: %s", got, want)
 	}
 }

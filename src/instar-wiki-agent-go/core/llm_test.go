@@ -45,8 +45,6 @@ func newLLMServer(t *testing.T, status int, contentType, payload string) *llmSer
 
 const evt = "text/event-stream"
 
-func floatPtr(f float64) *float64 { return &f }
-
 // ---------------------------------------------------------------------------
 // Complete (non-streaming — the evaluator call shape)
 // ---------------------------------------------------------------------------
@@ -125,7 +123,7 @@ func TestComplete_ContentAsArrayJoinsTextParts(t *testing.T) {
 func TestComplete_ParsesToolCalls_ForwardsToolsAndToolChoice(t *testing.T) {
 	tool := EvaluatorToolSchema()
 	s := newLLMServer(t, 200, "application/json",
-		`{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_42","type":"function","function":{"name":"set_language","arguments":"{\"language\": \"German language\"}"}}]}}]}`)
+		`{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_42","type":"function","function":{"name":"model_schema","arguments":"{\"language\": \"German language\"}"}}]}}]}`)
 	defer s.srv.Close()
 
 	c := NewLlmClient(s.srv.URL, "ollama")
@@ -143,8 +141,8 @@ func TestComplete_ParsesToolCalls_ForwardsToolsAndToolChoice(t *testing.T) {
 		t.Fatalf("tool_calls = %d, want 1", len(msg.ToolCalls))
 	}
 	c0 := msg.ToolCalls[0]
-	if c0.ID != "call_42" || c0.Function.Name != "set_language" {
-		t.Errorf("tool call = %+v, want id call_42 / name set_language", c0)
+	if c0.ID != "call_42" || c0.Function.Name != "model_schema" {
+		t.Errorf("tool call = %+v, want id call_42 / name model_schema", c0)
 	}
 	if c0.Function.Arguments != `{"language": "German language"}` {
 		t.Errorf("arguments = %q", c0.Function.Arguments)
@@ -154,8 +152,8 @@ func TestComplete_ParsesToolCalls_ForwardsToolsAndToolChoice(t *testing.T) {
 	if !strings.Contains(s.lastBody, `"tool_choice":"required"`) {
 		t.Errorf("body missing tool_choice: %s", s.lastBody)
 	}
-	if !strings.Contains(s.lastBody, `"name":"set_language"`) {
-		t.Errorf("body missing the set_language tool schema: %s", s.lastBody)
+	if !strings.Contains(s.lastBody, `"name":"model_schema"`) {
+		t.Errorf("body missing the model_schema tool schema: %s", s.lastBody)
 	}
 	if !strings.Contains(s.lastBody, `"stream":false`) {
 		t.Errorf("body must pin stream:false: %s", s.lastBody)
