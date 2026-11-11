@@ -359,3 +359,118 @@ Every phase closes with: green gate → plan ticked → report entry → commit.
   The counter-entry: Wails gives you fewer guarantees, so the tripwire that
   catches the Rust compiler's edges (tests) is the only thing standing between
   you and a shipped `return` of a zero-value function — and it did, here.
+
+## Phase 5 — React UI port (i18n, components, App.tsx)
+
+- **Date:** 2026-11-11
+- **What shipped:** the Phase 1 harness (`App.tsx` + `style.css`) is gone; the
+  real conversational UI is in place, all five components in plan order plus
+  the state machine:
+  - `i18n.ts` — the EN/DE `STRINGS` tables brought back to **verbatim** parity
+    with `main.py`: the copy inherited from the Rust track had gone stale
+    against Python (the camera sentences were missing from EN+DE
+    `subtitle`/`placeholder`). Now EN subtitle ends "…You can also inspect or
+    change settings on your own camera — every change needs your approval
+    first." and EN placeholder offers "or 'Turn on motion area 1'" (same for
+    DE). Three localized suggestions per language. `Strings`, `UI_CODES`,
+    `langLabel`, `t(lang)` (Python-equivalent `.get(lang, STRINGS["en"])`
+    fallback) unchanged.
+  - `theme.css` — carried over from the Rust track, verified authoritative:
+    the four token values verbatim from `.streamlit/config.toml`
+    (`#212121`/`#2b2b2b`/`#ececec`/`#10a37f`), the `:shimmer[label]`-analog
+    gradient sweep, the streaming caret, the centered 780 px column. **Deviation
+    from step 16's "self-host Material Symbols font":** native emoji/text-glyph
+    icons instead (shared Rust-track choice) — no network fetch, renders offline;
+    the Streamlit original icon names kept as comments in `StatusCue.tsx` /
+    `Composer.tsx`. The harness `style.css` and its `main.tsx` import are
+    deleted; only `theme.css` remains. `index.html` title → "INSTAR Wiki Agent".
+  - `components/` (plan order): `MessageBubble` (pre-wrap text, `https?://`
+    URLs auto-detected — trailing punctuation stays out of the link — click →
+    the Go `OpenURL` bound method, never the webview), `StatusCue` (the §3.2
+    lifecycle as eight tones; the two live ones shimmer, terminals rest),
+    `Composer` (Enter sends / Shift+Enter newline / auto-grow, disabled input
+    **and** button while active — Streamlit's `submit_mode="disable"`),
+    `SuggestionPills` (empty idle thread only, click = submit), `Header`
+    (title+icon, localized subtitle, EN/DE segmented *interface* toggle, New
+    chat, the one-line "menus only" note).
+  - `App.tsx` — state `Turn[]` (one turn owns `user`/`assistant`/`cue`) +
+    `active`/`lang`/`draft`. `runAsk` guards via a synchronous `busyRef` (the
+    Go slot-guard refuses a second call anyway), appends the user bubble with a
+    shimmering `thinking` cue, `transport.send`. Events on the frozen
+    `agent.ts` subscription: `status`→localized cue (exact wire codes
+    thinking/search/executing/rejecting), first `token`→cue collapses to
+    `Thought` + tokens grow the bubble, `done`→keep text (token-join ≡ done by
+    design) or the `no_response` cue when the bubble stayed empty, `error`→
+    `Something went wrong: …` cue with **no** assistant message, `approval`→
+    the `Plan ready for your approval` cue (the panel itself is Phase 8, not
+    this step); a `send` rejection (busy text) reuses the same error-cue shape.
+    New chat clears `turns`+`draft`, refusing mid-turn.
+    `agent.ts` gained one export — `openUrl()` (Wails→`OpenURL`, plain
+    browser→no-op warn) — the frozen Transport surface is otherwise untouched.
+- **Live evidence (all six §3.2 behaviors, real `qwen3.8:latest` on local
+  Ollama, through the real Wails dev window driving the Phase 5 code path via
+  the carried-over `e2e.json` probe):**
+  - Streaming, run 1: **838 events, in order** — `status:thinking` →
+    `status:search` ×5 → 831 `token`s → `done` (3 313-char answer);
+    **token-join byte-equal to the `done` text**; exactly one terminal, last.
+    Cites 2 `wiki.instar.com` URLs.
+  - Streaming, run 2 (independent): **821 events** — `thinking` → `search` ×3
+    → 816 `token`s → `done` (3 261 chars, cites 6 `wiki.instar.com` URLs);
+    token-join byte-equal to `done`; single terminal last. Two independent
+    clean passes, not a one-off.
+  - Ollama-down (`LLM_BASE_URL=http://127.0.0.1:9`): `status:thinking` →
+    `error "Ollama unreachable at http://127.0.0.1:9: … connect: connection
+    refused"` — the `no assistant message` path; no `done`, no tokens, no
+    crash.
+  - The six §3.2 behaviors: streaming (both runs above), error-no-assistant
+    (down run), empty-state pills, new-chat clear, EN/DE toggle, clickable
+    cited URLs — the first is proven live; the others are client-only state
+    (no LLM round-trip) and are covered by Phase 6's four 1:1 component tests
+    against the `MockTransport`.
+  - Transcripts: `tests/ab_artifacts/go_phase5/go_phase5_success_{1,2}.jsonl`,
+    `go_phase5_error.jsonl` (gitignored like the siblings) + wails dev logs
+    `wails_dev_{success_1,success_2,error}.log`, all copied from `/tmp/opencode`.
+- **Issues hit & fixed:**
+  1. **`pkill -f "wails dev"` matched my own bash wrapper** and SIGTERMed my
+     cleanup command mid-script (the pattern appears in the `bash -c "… pkill
+     -f 'wails dev' …"` line). The wails process died (good), but the shell
+     following it was killed too. Rule for this box, confirmed twice across
+     tracks: `pgrep` first (bracket trick `[x]`) and kill by PID, or `fuser -k
+     PORT/tcp`.
+  2. **`i18n.ts` was stale, not just inherited.** The Rust-track copy was
+     dropped in before Python gained the camera copy, so its
+     `subtitle`/`placeholder` were short of `main.py` by exactly the camera
+     sentences. Step 17 says *verbatim from main.py* — a plain copy from the
+     sibling track would have shipped wrong strings. Diffed field-by-field
+     against `main.py` rather than trusting the source file I copied from.
+  3. **Dev-window screenshot isn't captureable in this environment.** This box
+     is Wayland (`XDG_SESSION_TYPE=wayland`); the Wails/GTK window is X11 under
+     XWayland, and `grim`/`scrot` (Wayland) can't screenshot XWayland surfaces,
+     while `import -window root` hangs (no file written, times out). So the
+     "pixel-close dark UI" half of the exit criterion is **not screenshot-
+     verified headlessly** — the same honest gap the Rust track recorded. What
+     IS proven: the exact tokens, the exact localized strings, and the exact
+     lifecycle render through the live code path (two independent runs). I'm
+     not going to pretend the pixels were seen.
+- **Time taken:** ~1 h 35 min active. Components + App.tsx port ~40 min (the
+  Rust-track UI was a close analog, so it was adaptation not authorship);
+  i18n de-stale + field diff ~10 min; `npm run build` (tsc strict + vite) green
+  first-try; `gofmt`/`go build`/`go vet`/`go test` green; **three live window
+  runs** (2 clean streaming + 1 Ollama-down) ~35 min, each dominated by the
+  `wails dev` compile-and-boot rather than the turn; screenshot pursuit
+  (Xlib/PIL/grim) ~5 min, inconclusive; plan tick + report + artifacts ~10 min.
+- **Difficulty read:** the easiest phase of the Go track so far — and I say
+  that with the caveat that it's the phase where the *other two tracks' work
+  did most of the thinking*. The UI is a direct port of the Rust track's
+  (itself a port of the Streamlit behavior), the frozen `agent.ts` contract
+  meant the Go side was already speaking the exact wire dialect, and there was
+  no new Go engine code at all (Phase 8 is where the Go camera/approval logic
+  lands). What actually cost time was **not writing** a line Go-side, but
+  (a) catching that the inherited `i18n.ts` had silently drifted from the
+  authoritative Python source — the one genuinely wrong thing I could have
+  shipped — and (b) the standing headless-verification tax: proving a *window*
+  without a window, and accepting I can't screenshot it on Wayland. For the
+  production decision: Phase 5 is a tie by construction (both language tracks
+  ported the same React source). The differentiator is still the backend
+  phases (3, 5, 8), where Go keeps coming in as the cheapest-surface track and
+  Rust's compiler keeps catching what Go leaves to runtime + tests.

@@ -10,7 +10,7 @@
 //     tests — plays back a scripted event sequence, zero Go required.
 
 import {EventsOn} from "../wailsjs/runtime/runtime";
-import {StreamQuery} from "../wailsjs/go/main/App";
+import {OpenURL, StreamQuery} from "../wailsjs/go/main/App";
 
 /** The frozen wire event (Go core.AgentEvent — 1:1). */
 export type AgentEvent =
@@ -106,3 +106,20 @@ export function isWailsAvailable(): boolean {
 }
 
 export const transport: Transport = isWailsAvailable() ? wailsTransport : makeMockTransport();
+
+/**
+ * Open a URL in the **system browser** (bound `App.OpenURL`, Go side
+ * validates the scheme and the Rust Refused text is byte-pinned there).
+ * Refused/transport failures are logged, never thrown into the UI.
+ * In a plain browser (mock transport) there is no Go shell to ask, so
+ * the call is a no-op — the link still renders, clicks just warn.
+ */
+export function openUrl(url: string): void {
+    if (!isWailsAvailable()) {
+        console.warn("[openUrl] no Wails shell; ignoring", url);
+        return;
+    }
+    void OpenURL(url).catch((err) => {
+        console.warn("[openUrl]", err);
+    });
+}

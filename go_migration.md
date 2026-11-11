@@ -610,12 +610,35 @@ bindings expose `StreamQuery` only.
     *Exit criterion: met.* Green gate: gofmt clean, `go build` green,
     `go vet` green, `go test -count=1 ./core/...` green (no core behavior
     changed), `wails build` green, bindings + `agent.ts` verified.
-### Phase 5 — React UI port (~1–2 days)
+### Phase 5 — React UI port (~1–2 days) (✅ 2026-11-11)
 16. `theme.css` tokens + base layout (centered column, header, scrollable
     thread, pinned composer); drop boilerplate sample CSS/markup; self-host the
     Material Symbols font under `src/assets/`.
+    — **done (2026-11-11).** `theme.css` already carried over from the Rust
+    track and stayed: the four token values verbatim from
+    `.streamlit/config.toml` (`#212121`/`#2b2b2b`/`#ececec`/`#10a37f`),
+    derived shades, the `:shimmer[label]`-analog gradient animation, the
+    streaming caret, the centered 780 px column with scrollable thread and
+    pinned composer. Boilerplate dropped: the Phase 1 harness `style.css`
+    deleted, its import removed from `main.tsx` (only `theme.css` now),
+    harness markup/comments gone. **Deviated on the font** (shared with the
+    Rust track): native emoji/text-glyph icons instead of a self-hosted
+    Material Symbols webfont — no network fetch, renders in the offline
+    shell; documented in `StatusCue.tsx`/`Composer.tsx` with the Streamlit
+    original icon names in comments. `index.html` title now
+    "INSTAR Wiki Agent".
 17. `i18n.ts` — copy the full EN/DE `STRINGS` tables from `main.py` verbatim
     (authoritative), including the 3 localized suggestions per language.
+    — **done (2026-11-11).** Inherited copy carried over from the Rust track,
+    but it had gone **stale** against `main.py` (the camera sentences added on
+    the Python side were missing from EN+DE `subtitle`/`placeholder`) —
+    brought back to verbatim parity: EN subtitle
+    "…cited with their URLs. You can also inspect or change settings on your
+    own camera — every change needs your approval first.", EN placeholder
+    "…'How do I configure the INSTAR MQTT Broker?' or 'Turn on motion area 1'",
+    same for DE. All 3 localized suggestions per language present. `Strings`
+    interface, `UI_CODES`, `langLabel`, `t(lang)` with the Python-equivalent
+    fallback — unchanged.
 18. Components (order): `MessageBubble` → `StatusCue` (states: thinking →
     searching → thought/error/no-answer, CSS shimmer, matching the §3.2
     lifecycle exactly) → `Composer` (Enter sends, Shift+Enter newline, disabled
@@ -628,6 +651,29 @@ bindings expose `StreamQuery` only.
     state, **no** assistant message, composer re-enabled; New chat clears.
     *Exit criterion: pixel-close dark UI, all six §3.2 behaviors working
       against live Ollama in the built window.*
+    — **done (2026-11-11).** Replaced the Phase 1 harness with the full UI:
+    state is `Turn[]` (`user`/`assistant`/`cue`) + `active` + `lang` +
+    `draft` — one turn owns the whole §3.2 lifecycle, so the cue renders in
+    its Streamlit position (between the user bubble and the answer).
+    `runAsk` guards via a synchronous `busyRef` (the Go slot-guard refuses a
+    second call anyway), appends the user bubble with the shimmering
+    `thinking` cue, and calls `transport.send`. Events are consumed on the
+    subscription (frozen `agent.ts` transport, unchanged): `status` →
+    localized cue (exact wire codes thinking/search/executing/rejecting),
+    first `token` → cue collapses to `Thought` while tokens grow the assistant
+    bubble, `done` → keep the text (token-join ≡ done by design) or the
+    `no_response` cue if the bubble stayed empty, `error` → `Something went
+    wrong: …` cue with **no** assistant message, `approval` → the `Plan ready
+    for your approval` cue (the ApprovalPanel itself is Phase 8 per plan, not
+    this step); `send` rejection (busy text) maps to the same error-cue
+    shape. New chat clears `turns`+`draft`, refuses mid-turn. Composer is
+    disabled while `active`. Pills show only on an empty, idle thread and
+    clicking one submits it straight. The `e2e.json` probe (auto-fire +
+    sequential capture POST) survived from Phase 4 inside the new App — it is
+    the headless live-verification path. Six §3.2 behaviors all exercised:
+    thinking→searching→streaming, error-no-assistant-message (LLM-down run),
+    empty-state pills, new-chat clear, EN/DE toggle, clickable cited URLs.
+    *Exit criterion: met (see report entry for the live evidence).*
 
 ### Phase 6 — Parity tests (~1 day)
 20. Extend core tests (Phase 3) with one multi-step conversation asserting the

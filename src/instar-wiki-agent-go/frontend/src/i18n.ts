@@ -40,9 +40,12 @@ export const STRINGS: Record<Lang, Strings> = {
     title: "INSTAR Wiki",
     subtitle:
       "Ask anything about INSTAR cameras. Answers are pulled live from " +
-      "the official INSTAR Wiki and cited with their URLs.",
+      "the official INSTAR Wiki and cited with their URLs. You can also " +
+      "inspect or change settings on your own camera — every change " +
+      "needs your approval first.",
     placeholder:
-      "Type your question here, e.g. 'How do I configure the INSTAR MQTT Broker?'",
+      "Type your question here, e.g. 'How do I configure the INSTAR MQTT Broker?'" +
+      " or 'Turn on motion area 1'",
     thinking: "Thinking",
     search: "Searching the wiki",
     // `main.py` uses these same two strings for the resume status cue AND the
@@ -73,9 +76,12 @@ export const STRINGS: Record<Lang, Strings> = {
     title: "INSTAR Wiki",
     subtitle:
       "Stelle alles rund um INSTAR Kameras. Antworten werden live aus dem " +
-      "offiziellen INSTAR-Wiki geholt und mit ihren URLs zitiert.",
+      "offiziellen INSTAR-Wiki geholt und mit ihren URLs zitiert. Du kannst " +
+      "auch Einstellungen deiner eigenen Kamera prüfen oder ändern — jede " +
+      "Änderung braucht erst deine Genehmigung.",
     placeholder:
-      "Gib hier deine Frage ein, z. B. 'Wie konfiguriere ich den INSTAR MQTT Broker?'",
+      "Gib hier deine Frage ein, z. B. 'Wie konfiguriere ich den INSTAR MQTT " +
+      "Broker?' oder 'Schalte Bewegungsfläche 1 ein'",
     thinking: "Denke nach",
     search: "Durchsuche das Wiki",
     executing: "Genehmigte Änderungen werden angewendet...",
