@@ -474,3 +474,109 @@ Every phase closes with: green gate → plan ticked → report entry → commit.
   ported the same React source). The differentiator is still the backend
   phases (3, 5, 8), where Go keeps coming in as the cheapest-surface track and
   Rust's compiler keeps catching what Go leaves to runtime + tests.
+
+## Phase 6 — Parity tests (core suite, React component tests, live A/B)
+
+- **Date:** 2026-11-12
+- **What shipped:** all three Phase 6 steps, in order.
+  - **Step 20 — multi-step exact-sequence engine test.** No new test was
+    needed, and I *verified* rather than duplicated: the Phase 3 core suite
+    already carried the requirement. `TestEngine_SearchThenAnswer_ToolsEchoAndOutputBytes`
+    (evaluator → search → answer) and
+    `TestEngine_SearchThenScrape_AllowlistAndPipeline` (evaluator → search →
+    scrape → answer) drive the real ReAct loop against the **scripted Ollama
+    double** and assert the **exact** event sequence via `checkSeq` (status
+    codes + token text + a single terminal `done` last, `done.text` = Σ
+    tokens), plus the exact wire/tool-echo bytes the model reads next. Fresh
+    `go test ./core/... -count=1`: **49 top-level tests, 0 failures.**
+  - **Step 21 — React component tests.** New `frontend/src/App.test.tsx`: the
+    four `test_main.py` UI scenarios mirrored 1:1 (empty state; a turn streams
+    & reassembles; an error adds no assistant message; New chat clears) plus
+    the German-interface-toggle bonus the Rust track also carries. The mock
+    replaces the frozen `./agent` transport and re-plays the
+    **Python-verbatim** scripts (`status thinking → status search → token×3 →
+    done`, and `status thinking → error "boom: simulated failure"`),
+    synchronously on the registered listener, so the suite is timer-free and
+    deterministic. Setup mirrors the Rust track: `vitest`/`jsdom`/
+    `@testing-library/react`/`@testing-library/dom`, `test:{environment:'jsdom'}`
+    in `vite.config.ts`, an `npm test` script. `vitest run`: **5 passed**;
+    strict `npm run build` (tsc + vite) green.
+  - **Step 22 — live A/B parity, one transcript.** New
+    `src/instar-wiki-agent-go/cmd/ab_parity/main.go` (the driver — one real
+    Ollama query through the real `core.RunStream` engine, stdout as
+    canonical `{"type","code?","text?"}` JSON-lines, exit 0 on a `done`
+    terminal / 1 otherwise, no hard deadline) + `tests/ab_parity_go.py` (the
+    1:1 mirror of the Rust track's `tests/ab_parity.py`). Same fixed EN+DE
+    pairs, same structural checker, Python `stream_query` in-process vs the Go
+    binary, both against real Ollama + production wiki search. Transcripts
+    record under the `ab_go_` prefix so they never clobber the Rust track's
+    `ab_2026-10-22.txt`.
+- **Live evidence — the A/B numbers (parity asserted on structure, not
+  text/speed — plan §4.3):**
+  - **EN pair — PASS, both sides `done`.** Python: **807.9 s**, 757 events,
+    **3029-char** answer, **3** `wiki.instar.com` citations. Go: **80.8 s**,
+    893 events, **3353 chars**, **4** citations. Identical shape — `thinking`
+    first, `search` before the first token, one terminal `done` last, `done`
+    text = Σ tokens, both English, both cited.
+  - **DE pair — first run FAIL on `[python]` only, then RE-RUN PASS.** First
+    run: all three Python attempts (61.6 / 51.3 / 39.3 s) terminated `done`
+    but went `thinking → token` with **no `search` status** — the model
+    answered the German MQTT question from **parametric memory** (citing
+    `wiki.instar.com` it had never fetched) while Go searched (`done`, 89.1 s,
+    757 events, 11 citations). This is the *stochastic tool-call decision*,
+    not an engine/prompt defect: the DE prompt line is byte-identical on both
+    sides and the EN pair proved the search tool is wired. The labelled
+    `ab_parity_go.py de` **re-run → `RE-RUN VERDICT: PASS`** (python 1439.4 s,
+    1083 events, 4194 chars, 4 citations — searched this time; go 65.9 s, 691
+    events, 2604 chars, 4 citations).
+  - **Timing note:** the in-process Python side swings ~10× run-to-run and is
+    ~10–20× slower than the Go binary on the same model (DE: 1439.4 s cold vs
+    65.9 s). Parity is asserted on **shape**, never on text or wall-clock.
+- **Issues hit & fixed:**
+  - **Warm-up 404 on a live turn.** My first live pre-check set
+    `LLM_BASE_URL=http://127.0.0.1:11434` *without* the `/v1` the client
+    expects → `HTTP 404`. That was my test mis-set, **not** a driver defect —
+    the production default `http://localhost:11434/v1` 200s directly. No code
+    change; recorded so a future reader doesn't blame the driver.
+  - **DE answer-from-memory flake** (the `[python]` no-`search` 3/3): the same
+    class the Rust track hit *worse* on the identical model + identical Python
+    `stream_query` (their Python DE *crashed* with
+    `'NoneType' object has no attribute 'language'` — the documented
+    evaluator-call-drop quirk). Mine was the *lighter* twin: the model didn't
+    crash, it just answered directly. Same root cause, same resolution: the
+    harness's labelled re-run. **No checker was loosened.**
+  - A small transcript verifier I wrote to independently confirm the EN Go
+    token-join broke on its own line-slicing; I dropped it — the harness had
+    already validated that invariant and my live warm-up check had confirmed it
+    separately. Not worth the cleverness.
+- **Deliberate deviations (documented, not accidents):**
+  - **Go driver emits the canonical wire, not `core.AgentEvent`'s `kind`
+    form.** `ab_parity` projects onto `{"type","code?","text?"}` so the
+    harness checker is **byte-identical** to the Rust track's and the
+    transcript is line-diffable across all three implementations. The in-app
+    Wails path still emits `core.AgentEvent` (`kind/…`) over the frozen
+    `wiki-agent/event` name — the driver is a harness-only surface.
+  - **"search-before-first-token" is stricter than `e2e_live.py`.** The
+    `e2e_live.py` spec treats the status cues as *optional*; both the Rust and
+    Go parity harnesses enforce a `search` before the first token. That is the
+    correct, stricter reading for a *parity* harness (we are proving the
+    engine actually searched), so I kept it and resolved the one flake by
+    re-running — I did not relax the check to paper over the model.
+- **Time taken:** ~2 h 20 min active. Driver + harness authorship ~35 min;
+  live pre-checks (dead-port + one warm-up EN turn) ~15 min; **the full
+  EN+DE live run + DE re-run ~1 h 40 min** wall, almost entirely the in-process
+  Python turns (the model, not the tooling); plan tick + report ~15 min.
+- **Difficulty read:** a *verification* phase, not a *construction* phase — the
+  hard thinking was done by earlier phases and by the Rust track, of which
+  this is a faithful mirror. The only real decisions were (a) reusing the Phase
+  3 exact-sequence tests instead of writing a duplicate (step 20), (b) mirroring
+  the Rust harness 1:1 so the checker stays byte-identical and the transcript
+  diffable (step 22), and (c) — the one moment that could have gone wrong —
+  **refusing to loosen "search-before-first-token" when a live flake hit**, and
+  re-running instead, exactly as the Rust track disposed of its own (worse) DE
+  flake. For the production read: Phase 6 is a parity gate, and it passed
+  without a single Go-side defect surfacing — every failure traced to either my
+  own warm-up mis-set or the *model's* stochastic call on the Python side. Go
+  kept coming in as the cheapest-surface track; the parity harness is what
+  turns that from a claim into an artifact (`tests/reference_transcripts/
+  ab_go_2026-11-12.txt`).

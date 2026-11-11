@@ -675,7 +675,7 @@ bindings expose `StreamQuery` only.
     empty-state pills, new-chat clear, EN/DE toggle, clickable cited URLs.
     *Exit criterion: met (see report entry for the live evidence).*
 
-### Phase 6 — Parity tests (~1 day)
+### Phase 6 — Parity tests (~1 day) (✅ 2026-11-12)
 20. Extend core tests (Phase 3) with one multi-step conversation asserting the
     *exact* event sequence against the scripted mock (structure, not text).
     — **done (2026-11-12).** No new test needed — the Phase 3 suite already
@@ -721,6 +721,34 @@ bindings expose `StreamQuery` only.
     language-matched answers) — LLM outputs differ run-to-run, so compare
     structure not text. `e2e_live.py` assertions are the spec.
     *Exit criterion: green suites + one saved A/B transcript under `tests/`.*
+    — **done (2026-11-12).** Two new files, both committed:
+    `src/instar-wiki-agent-go/cmd/ab_parity/main.go` (the driver — one real
+    Ollama query through `core.RunStream`, stdout as canonical
+    `{"type","code?","text?"}` JSON-lines, exit 0 on `done`/1 otherwise; no
+    hard deadline — a long answer is not a timeout, the harness owns the
+    wall-clock budget) and `tests/ab_parity_go.py` (the 1:1 harness mirror of
+    the Rust track's `tests/ab_parity.py`: Python `stream_query` in-process vs
+    the Go binary, same fixed EN+DE pairs, same structural checker — shape
+    `status* → token+ → one terminal last`, `thinking` first, `search` before
+    the first token, `done` = Σ tokens, language-matched answer, ≥1
+    `wiki.instar.com` citation — with the harness's 3-attempt retry on the
+    Python side mirroring the engine's evaluator budget). Transcripts record
+    under the `ab_go_` prefix so they never clobber the Rust track's `ab_`
+    record. **Live evidence
+    (`tests/reference_transcripts/ab_go_2026-11-12.txt`):** EN pair PASS both
+    sides (`done`; python 807.9 s / 757 events / 3 citations, go 80.8 s / 893
+    events / 4). DE pair first run FAILED on `[python]` only — the model
+    answered the German question from parametric memory 3/3 with **no**
+    `search` status (yet cited `wiki.instar.com`); Go searched and passed.
+    Confirmed not an engine/prompt defect — the DE prompt line is byte-identical
+    on both sides and the EN pair proved the search tool wired. Labelled
+    **DE re-run → `RE-RUN VERDICT: PASS`** (python 1439.4 s / 1083 events /
+    4194 chars / 4 citations, searched; go 65.9 s / 691 events / 2604 chars /
+    4 citations) — same flake class, resolved the same way, as the Rust
+    track's own `ab_2026-10-22.txt` (their Python DE was *worse*: it crashed
+    `'NoneType' … 'language'`). No checker loosened. Gates: core suite 49
+    tests / 0 failures; `npm test` 5/5; strict `npm run build` green;
+    `gofmt`/`go vet` clean.
 ### Phase 7 — Packaging & release (~½ day)
 23. `wails build` (production, tags from `wails.json`); verify the packaged
     binary in `build/bin/` outside the repo clone (fresh shell) — it must run
