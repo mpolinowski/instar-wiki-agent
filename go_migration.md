@@ -678,10 +678,42 @@ bindings expose `StreamQuery` only.
 ### Phase 6 — Parity tests (~1 day)
 20. Extend core tests (Phase 3) with one multi-step conversation asserting the
     *exact* event sequence against the scripted mock (structure, not text).
+    — **done (2026-11-12).** No new test needed — the Phase 3 suite already
+    carries the requirement, and I verified rather than duplicated:
+    `TestEngine_SearchThenAnswer_ToolsEchoAndOutputBytes` (evaluator →
+    search → answer) and `TestEngine_SearchThenScrape_AllowlistAndPipeline`
+    (evaluator → search → scrape → answer) are multi-step conversations driving
+    the real ReAct loop against the **scripted Ollama double**, each asserting
+    the **exact** event sequence via `checkSeq` (status codes + token text +
+    single terminal `done` last, `done.text` = Σ tokens) plus the exact
+    wire/tool-echo the model reads next. This is the Rust track's
+    `run_stream_multi_step_conversation_emits_the_exact_event_sequence`
+    (their step 21), already present here. Fresh `go test ./core/... -count=1`:
+    49 top-level tests, **0 failures**.
 21. React component tests (Vitest + Testing Library + jsdom): mirror the four
     `test_main.py` scenarios 1:1 with the `MockTransport`
     (empty state; turn streams & reassembles; error adds no assistant message;
     New chat clears).
+    — **done (2026-11-12).** New `frontend/src/App.test.tsx`: the four
+    `test_main.py` UI scenarios mirrored 1:1 — *renders the empty state*
+    (title, composer, EN/DE radiogroup, New chat, 3 localized pills, 0
+    bubbles), *streams a turn and reassembles every token* (assistant bubble =
+    the mock's 3-fragment answer; user bubble = the question; cue collapses to
+    "Thought", live "Searching" cue gone), *error path without fabricating an
+    assistant message* (exactly one bubble — the user's — + the localized
+    "Something went wrong: …" cue), *New chat clears the history* — plus the
+    German-interface-toggle bonus the Rust track also carries. Setup mirrors
+    the Rust track: new devDeps (`vitest`/`jsdom`/`@testing-library/react` /
+    `@testing-library/dom`), `test: {environment:"jsdom"}` in `vite.config.ts`,
+    `npm test` script. The mock replaces the frozen `./agent` `transport`
+    (the React analog of patching `agent.stream_query` before `AppTest` runs
+    `main.py`) and re-plays the **Python-verbatim** mock scripts —
+    `status thinking → status search → token×3 → done`, and
+    `status thinking → error "boom: simulated failure"` — synchronously on the
+    registered listener, so the suite is timer-free and deterministic; the
+    "assistant bubble equals the mock text" checks are self-validating exactly
+    as in Python. `vitest run`: **5 passed**. `npm run build` (strict `tsc` +
+    vite) green.
 22. **A/B parity run**: script running N fixed questions (EN + DE) through
     Python `agent.py::stream_query` **and** Go `core.RunStream`, both against
     real Ollama; record status/tool/token/terminal events; compare structural
