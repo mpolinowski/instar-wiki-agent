@@ -580,3 +580,124 @@ Every phase closes with: green gate → plan ticked → report entry → commit.
   kept coming in as the cheapest-surface track; the parity harness is what
   turns that from a claim into an artifact (`tests/reference_transcripts/
   ab_go_2026-11-12.txt`).
+
+## Phase 7 — Branding, production build, packaged smoke
+
+- **Date:** 2026-11-12 → 2026-11-13
+- **What shipped:**
+  - **Step 23 — branding + production build.** App title "INSTAR Wiki
+    Agent" across `wails.json`, `main.go`, and the frontend document
+    title (parity with the Rust track's `productName` and the Python
+    `page_title`). Discovered the tag trap that makes this matter: Wails
+    compiles a **deliberate no-op stub** without the `production` tag —
+    a plain `go build` *exits 0*, "succeeds", and the app does nothing.
+    The shipping build therefore carries `production,webkit2_41`
+    (`webkit2_41` alone still hits the stub; both together are required).
+    The `build/bin/instar-wiki-agent` artifact verified self-contained
+    (`ldd`: all shared objects resolve; only system WebKitGTK/GTK needed)
+    and clean (zero probe payload inside).
+  - **Step 24 — packaged-app smoke, one transcript per launch.** New
+    `tests/smoke_packaged_go.py` (orchestrator) + `tests/smoke_hook.py`
+    (the LLM hook that *is* the capture point): the case's app points
+    `LLM_BASE_URL` at a per-case local hook; every SSE wire event the
+    engine emits lands at `POST /<case>/events`, and the case-tag admits
+    only its own hook client — cross-case or stale probes get **403 + a
+    DENY log line and no CORS headers** (verified for all six admit/deny
+    behaviours with curl before the first real run). Launch is outside
+    the repo clone (`/tmp/opencode/smoke-go/<case>`), clean environment,
+    one turn per launch, with **double reaping**: `kill_strays` verified
+    *before* launch and `reap_webkit_orphans` after teardown — the
+    webview's `webkitnetworkprocess`/`webkitwebprocess` children do not
+    survive a case and cannot leak into the next one. The checkers stay
+    structural and byte-strict: event shape, `thinking` first,
+    `search` before the first token, **exactly one terminal and it is
+    last**, `done.text` = Σ tokens, language match (DE case reads German),
+    ≥ 1 `wiki.instar.com` citation, and the down case reaching
+    `thinking → error` with the unreachable marker and **zero tokens**.
+    Never text, never speed.
+  - **Step 25 — README, Go-first.** (Committed separately, after the gate.)
+- **Live results (2026-11-12 → 13):**
+  - **EN PASS** (packaged): 678 events (4 status / 673 token / 1 done),
+    terminal last, 2546-char answer, **5 citations**, `done` = Σ tokens;
+    finished ~40 min wall inside the 2400 s budget — near its edge, which
+    is exactly why the budget was re-sized *after* measurement (below).
+  - **DOWN PASS** (both days): `thinking → error`, correct unreachable
+    contract text, zero tokens — the failure contract of the packaged
+    binary works as the parity surface promises.
+  - **DE: four labelled draws, zero structural violations, all time-based.**
+    - Draw #1 (11-12): `thinking → error` — the evaluator's CoT ran past
+      the **parity-frozen 600 s** non-streaming deadline
+      (`CompleteTimeout`, `core/llm.go`; a direct port of LangChain's
+      `request_timeout`).
+    - Draw #2 (11-13 re-run): the evaluator *passed* this time; the ReAct
+      loop ran **3 searches**, then the turn consumed the **entire 2400 s
+      budget with no terminal** (`thinking + 3×search`, zero tokens at
+      the deadline) — the model was still generating.
+    - Draws #3 and #4 (11-13 re-runs): back to `thinking → error` on the
+      evaluator's 600 s deadline.
+  - **Headless structural proof (the missing DE evidence):**
+    `ab_parity_go.py de` on this same box — **`RE-RUN VERDICT: PASS`**
+    (`tests/reference_transcripts/ab_go_2026-11-13.txt`, 1707 lines).
+    Python reference: `done`, 894.4 s, 2411 chars, 3 citations. Go engine:
+    `done`, **920 events**, 1099.7 s, **6 search cues**, 3476 chars,
+    **4 citations**. Every strict checker green on both sides: shape,
+    first status `thinking`, `search` before the first token, exactly-one
+    terminal `done` last, `done` payload = Σ tokens, German answer,
+    ≥ 1 `wiki.instar.com` citation. **The Go engine completes a DE turn
+    with a structurally perfect stream on this box** — the packaged
+    DE failures were never a structural question.
+- **Root-cause chain (closed, no engine defect found):** every DE failure
+  traces to the thinking model's silent CoT on a **95 W power-capped
+  5090** (~16 T/s measured; `nvidia-smi`: Default 95 W / Max 130 W) vs.
+  (a) the parity-frozen 600 s evaluator deadline and (b) wall-clock
+  budgets — never to the engine, wire, or rig. The streaming path was
+  audited end-to-end and is deadline-free (`app.go` cancels only,
+  `Stream` is uncapped, tool HTTP at 20 s, Wails ctx carries no
+  deadline). The EN turn proves the whole path — evaluator, ReAct loop,
+  tools, stream, terminal — is structurally correct in the packaged
+  binary.
+- **Issues hit & fixed:**
+  - **Budget sizing (the one legitimate lever).** 300 s → 2400 s →
+    5400 s, each step cited to a *measured* turn on this box (EN
+    headless 1021 s; EN packaged ~40 min; DE draw #2 consuming a full
+    2400 s after 3 searches). The docstring carries the citations; the
+    structural checkers were never touched. The 600 s evaluator deadline
+    is a **parity surface (frozen)** — not a budget — and stayed where
+    LangChain and Rust put it.
+  - **DE: 4 packaging draws was the self-set cap, kept.** Recovery ran as
+    promised: headless structural proof first (above), verdict to the user
+    with the evidence chain. Decision (2026-11-13): **close the phase with
+    the DE packaged line as a documented deviation** (below) rather than
+    roll for a green; the draw remains one command away.
+- **Deliberate deviations (documented, not accidents):**
+  - **Step 24's smoke gate closed green for EN + DOWN; the DE packaged
+    line is a documented deviation.** Exit criterion: EN + DE + DOWN
+    packaged all green. State at close: EN PASS, DOWN PASS, DE × 4
+    labelled draws with **zero structural violations** — each failure a
+    time-based collision between the thinking model's CoT on a 95 W
+    power-capped 5090 and either the parity-frozen 600 s evaluator
+    deadline (draws 1, 3, 4) or a wall-clock budget (draw 2). The
+    structural claim stands on the headless A/B
+    (`tests/reference_transcripts/ab_go_2026-11-13.txt`: Go DE `done`,
+    920 events, 6 searches, 4 citations, German, terminal last,
+    `done`=Σ tokens — checker-verified against the Python reference on
+    the same box, same model). Nothing was loosened: no checker moved,
+    no parity constant moved, every transcript preserved, and a clean
+    re-roll is `tests/smoke_packaged_go.py de`.
+- **Time taken:** two evenings (2026-11-12 → 13). Rig (case-tagged
+  capture, admit/deny, double reaping) + branding + production build
+  ≈ 3 h active; live draws ≈ 5 h wall (EN turn ≈ 40 min, DE draws 1–4,
+  headless DE A/B ≈ 35 min); root-cause chain + report + plan tick
+  ≈ 30 min.
+- **Difficulty read:** the only phase in this migration whose gate you
+  cannot turn green by writing more code — the engine, the wire, the
+  rig, and the checkers were all proven correct by the time the DE line
+  turned red, and what was left was a coin flip of model CoT against a
+  frozen deadline on a power-capped GPU. The real substance of the
+  phase is the evidence discipline: six labelled DE draws across two
+  transcripts, every failure mode traced to a named root cause before
+  anything was decided, the budget — and only the budget — moved with
+  a cited measurement, and a gate closed as a **documented deviation
+  with the structural parity proof in hand**, rather than a
+  superstitious fifth roll. That is exactly the difference between a
+  parity claim and a parity *artifact*.

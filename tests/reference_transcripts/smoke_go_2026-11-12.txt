@@ -1,0 +1,730 @@
+========================================================================
+INSTAR wiki agent — packaged-app smoke (Go track, Phase 7, step 24)
+Date:      2026-11-12
+Binary    : production-flags compile (tags production,webkit2_41) + embedded e2e probe
+Launch    : outside the repo clone, clean env, one turn per launch; one hook per case,
+             capture admitted by per-case path tag (cross-case/stale probes are 403 + DENY-logged)
+Ollama    : local Ollama qwen3.8:latest (up cases); down case = LLM_BASE_URL dead port 127.0.0.1:9
+Note      : box has no second login account — 'clean account' executed as clean env + fresh shell
+========================================================================
+
+== SMOKE CASE EN: How do I configure the INSTAR MQTT broker? ==
+  stray cleanup: pids (none) (agent binaries + their webkit children, reaped before launch)
+  launch cwd : /tmp/opencode/smoke-go/en
+  env        : DISPLAY=:0, HOME=/home/kentaro, LANG=C.UTF-8, PATH=/usr/local/bin:/usr/bin:/bin, WAYLAND_DISPLAY=wayland-1, XDG_RUNTIME_DIR=/run/user/1000, XDG_SESSION_TYPE=wayland
+  alive?     : True (after our teardown exit code 0)
+  children   : ['webkitnetworkpr', 'webkitwebproces']
+  hook saw   : 687 requests (678 POSTs)
+  events     : 678
+  event stream:
+    1. {"kind": "status", "code": "thinking"}
+    2. {"kind": "status", "code": "search"}
+    3. {"kind": "status", "code": "search"}
+    4. {"kind": "status", "code": "search"}
+    5. {"kind": "token", "text": "Config"}
+    6. {"kind": "token", "text": "uring"}
+    7. {"kind": "token", "text": " the"}
+    8. {"kind": "token", "text": " INST"}
+    9. {"kind": "token", "text": "AR"}
+    10. {"kind": "token", "text": " MQTT"}
+    11. {"kind": "token", "text": " broker"}
+    12. {"kind": "token", "text": " involves"}
+    13. {"kind": "token", "text": " two"}
+    14. {"kind": "token", "text": " parts"}
+    15. {"kind": "token", "text": ":"}
+    16. {"kind": "token", "text": " setting"}
+    17. {"kind": "token", "text": " up"}
+    18. {"kind": "token", "text": " an"}
+    19. {"kind": "token", "text": " MQTT"}
+    20. {"kind": "token", "text": " broker"}
+    21. {"kind": "token", "text": " ("}
+    22. {"kind": "token", "text": "server"}
+    23. {"kind": "token", "text": ")"}
+    24. {"kind": "token", "text": " and"}
+    25. {"kind": "token", "text": " then"}
+    26. {"kind": "token", "text": " pointing"}
+    27. {"kind": "token", "text": " your"}
+    28. {"kind": "token", "text": " camera"}
+    29. {"kind": "token", "text": " at"}
+    30. {"kind": "token", "text": " it"}
+    31. {"kind": "token", "text": "."}
+    32. {"kind": "token", "text": " Here"}
+    33. {"kind": "token", "text": "'s"}
+    34. {"kind": "token", "text": " an"}
+    35. {"kind": "token", "text": " overview"}
+    36. {"kind": "token", "text": " based"}
+    37. {"kind": "token", "text": " on"}
+    38. {"kind": "token", "text": " the"}
+    39. {"kind": "token", "text": " official"}
+    40. {"kind": "token", "text": " wiki"}
+    41. {"kind": "token", "text": "."}
+    42. {"kind": "token", "text": "\n\n1"}
+    43. {"kind": "token", "text": "."}
+    44. {"kind": "token", "text": " Choose"}
+    45. {"kind": "token", "text": " and"}
+    46. {"kind": "token", "text": " run"}
+    47. {"kind": "token", "text": " an"}
+    48. {"kind": "token", "text": " MQTT"}
+    49. {"kind": "token", "text": " broker"}
+    50. {"kind": "token", "text": "\nINST"}
+    51. {"kind": "token", "text": "AR"}
+    52. {"kind": "token", "text": " supports"}
+    53. {"kind": "token", "text": " any"}
+    54. {"kind": "token", "text": " standard"}
+    55. {"kind": "token", "text": " MQTT"}
+    56. {"kind": "token", "text": " broker"}
+    57. {"kind": "token", "text": "."}
+    58. {"kind": "token", "text": " The"}
+    59. {"kind": "token", "text": " wiki"}
+    60. {"kind": "token", "text": " provides"}
+    61. {"kind": "token", "text": " dedicated"}
+    62. {"kind": "token", "text": " tutorials"}
+    63. {"kind": "token", "text": " for"}
+    64. {"kind": "token", "text": ":"}
+    65. {"kind": "token", "text": "\n-"}
+    66. {"kind": "token", "text": " Mos"}
+    67. {"kind": "token", "text": "quit"}
+    68. {"kind": "token", "text": "to"}
+    69. {"kind": "token", "text": " ("}
+    70. {"kind": "token", "text": "open"}
+    71. {"kind": "token", "text": "-source"}
+    72. {"kind": "token", "text": ","}
+    73. {"kind": "token", "text": " run"}
+    74. {"kind": "token", "text": " locally"}
+    75. {"kind": "token", "text": ","}
+    76. {"kind": "token", "text": " e"}
+    77. {"kind": "token", "text": ".g"}
+    78. {"kind": "token", "text": "."}
+    79. {"kind": "token", "text": " via"}
+    80. {"kind": "token", "text": " Docker"}
+    81. {"kind": "token", "text": ")"}
+    82. {"kind": "token", "text": "\n-"}
+    83. {"kind": "token", "text": " Cloud"}
+    84. {"kind": "token", "text": "MQ"}
+    85. {"kind": "token", "text": "TT"}
+    86. {"kind": "token", "text": " ("}
+    87. {"kind": "token", "text": "managed"}
+    88. {"kind": "token", "text": " Mos"}
+    89. {"kind": "token", "text": "quit"}
+    90. {"kind": "token", "text": "to"}
+    91. {"kind": "token", "text": " servers"}
+    92. {"kind": "token", "text": " in"}
+    93. {"kind": "token", "text": " the"}
+    94. {"kind": "token", "text": " cloud"}
+    95. {"kind": "token", "text": ")"}
+    96. {"kind": "token", "text": "\n-"}
+    97. {"kind": "token", "text": " Hive"}
+    98. {"kind": "token", "text": "MQ"}
+    99. {"kind": "token", "text": "\n\nFor"}
+    100. {"kind": "token", "text": " a"}
+    101. {"kind": "token", "text": " local"}
+    102. {"kind": "token", "text": " Mos"}
+    103. {"kind": "token", "text": "quit"}
+    104. {"kind": "token", "text": "to"}
+    105. {"kind": "token", "text": " broker"}
+    106. {"kind": "token", "text": ","}
+    107. {"kind": "token", "text": " the"}
+    108. {"kind": "token", "text": " recommended"}
+    109. {"kind": "token", "text": " setup"}
+    110. {"kind": "token", "text": " is"}
+    111. {"kind": "token", "text": ":"}
+    112. {"kind": "token", "text": "\n-"}
+    113. {"kind": "token", "text": " Install"}
+    114. {"kind": "token", "text": " Docker"}
+    115. {"kind": "token", "text": " on"}
+    116. {"kind": "token", "text": " your"}
+    117. {"kind": "token", "text": " server"}
+    118. {"kind": "token", "text": "."}
+    119. {"kind": "token", "text": "\n-"}
+    120. {"kind": "token", "text": " Create"}
+    121. {"kind": "token", "text": " three"}
+    122. {"kind": "token", "text": " persistent"}
+    123. {"kind": "token", "text": " directories"}
+    124. {"kind": "token", "text": " outside"}
+    125. {"kind": "token", "text": " the"}
+    126. {"kind": "token", "text": " container"}
+    127. {"kind": "token", "text": ":"}
+    128. {"kind": "token", "text": " /"}
+    129. {"kind": "token", "text": "opt"}
+    130. {"kind": "token", "text": "/m"}
+    131. {"kind": "token", "text": "os"}
+    132. {"kind": "token", "text": "quit"}
+    133. {"kind": "token", "text": "to"}
+    134. {"kind": "token", "text": "/config"}
+    135. {"kind": "token", "text": ","}
+    136. {"kind": "token", "text": " /"}
+    137. {"kind": "token", "text": "opt"}
+    138. {"kind": "token", "text": "/m"}
+    139. {"kind": "token", "text": "os"}
+    140. {"kind": "token", "text": "quit"}
+    141. {"kind": "token", "text": "to"}
+    142. {"kind": "token", "text": "/data"}
+    143. {"kind": "token", "text": ","}
+    144. {"kind": "token", "text": " and"}
+    145. {"kind": "token", "text": " /"}
+    146. {"kind": "token", "text": "opt"}
+    147. {"kind": "token", "text": "/m"}
+    148. {"kind": "token", "text": "os"}
+    149. {"kind": "token", "text": "quit"}
+    150. {"kind": "token", "text": "to"}
+    151. {"kind": "token", "text": "/log"}
+    152. {"kind": "token", "text": "."}
+    153. {"kind": "token", "text": "\n-"}
+    154. {"kind": "token", "text": " Create"}
+    155. {"kind": "token", "text": " a"}
+    156. {"kind": "token", "text": " mos"}
+    157. {"kind": "token", "text": "quit"}
+    158. {"kind": "token", "text": "to"}
+    159. {"kind": "token", "text": ".conf"}
+    160. {"kind": "token", "text": " file"}
+    161. {"kind": "token", "text": " with"}
+    162. {"kind": "token", "text": " at"}
+    163. {"kind": "token", "text": " least"}
+    164. {"kind": "token", "text": ":"}
+    165. {"kind": "token", "text": "\n  persistence"}
+    166. {"kind": "token", "text": " true"}
+    167. {"kind": "token", "text": "\n  persistence"}
+    168. {"kind": "token", "text": "_location"}
+    169. {"kind": "token", "text": " /"}
+    170. {"kind": "token", "text": "opt"}
+    171. {"kind": "token", "text": "/m"}
+    172. {"kind": "token", "text": "os"}
+    173. {"kind": "token", "text": "quit"}
+    174. {"kind": "token", "text": "to"}
+    175. {"kind": "token", "text": "/data"}
+    176. {"kind": "token", "text": "\n  log"}
+    177. {"kind": "token", "text": "_dest"}
+    178. {"kind": "token", "text": " file"}
+    179. {"kind": "token", "text": " /"}
+    180. {"kind": "token", "text": "mos"}
+    181. {"kind": "token", "text": "quit"}
+    182. {"kind": "token", "text": "to"}
+    183. {"kind": "token", "text": "/log"}
+    184. {"kind": "token", "text": "/m"}
+    185. {"kind": "token", "text": "os"}
+    186. {"kind": "token", "text": "quit"}
+    187. {"kind": "token", "text": "to"}
+    188. {"kind": "token", "text": ".log"}
+    189. {"kind": "token", "text": "\n-"}
+    190. {"kind": "token", "text": " Start"}
+    191. {"kind": "token", "text": " the"}
+    192. {"kind": "token", "text": " broker"}
+    193. {"kind": "token", "text": " with"}
+    194. {"kind": "token", "text": " Docker"}
+    195. {"kind": "token", "text": ","}
+    196. {"kind": "token", "text": " exposing"}
+    197. {"kind": "token", "text": " port"}
+    198. {"kind": "token", "text": " 1"}
+    199. {"kind": "token", "text": "8"}
+    200. {"kind": "token", "text": "8"}
+    201. {"kind": "token", "text": "3"}
+    202. {"kind": "token", "text": " ("}
+    203. {"kind": "token", "text": "and"}
+    204. {"kind": "token", "text": " 9"}
+    205. {"kind": "token", "text": "0"}
+    206. {"kind": "token", "text": "0"}
+    207. {"kind": "token", "text": "1"}
+    208. {"kind": "token", "text": " only"}
+    209. {"kind": "token", "text": " if"}
+    210. {"kind": "token", "text": " you"}
+    211. {"kind": "token", "text": " need"}
+    212. {"kind": "token", "text": " web"}
+    213. {"kind": "token", "text": "-"}
+    214. {"kind": "token", "text": "socket"}
+    215. {"kind": "token", "text": " connections"}
+    216. {"kind": "token", "text": "):"}
+    217. {"kind": "token", "text": "\n  sudo"}
+    218. {"kind": "token", "text": " docker"}
+    219. {"kind": "token", "text": " run"}
+    220. {"kind": "token", "text": " -"}
+    221. {"kind": "token", "text": "ti"}
+    222. {"kind": "token", "text": " -"}
+    223. {"kind": "token", "text": "p"}
+    224. {"kind": "token", "text": " 1"}
+    225. {"kind": "token", "text": "8"}
+    226. {"kind": "token", "text": "8"}
+    227. {"kind": "token", "text": "3"}
+    228. {"kind": "token", "text": ":"}
+    229. {"kind": "token", "text": "1"}
+    230. {"kind": "token", "text": "8"}
+    231. {"kind": "token", "text": "8"}
+    232. {"kind": "token", "text": "3"}
+    233. {"kind": "token", "text": " -"}
+    234. {"kind": "token", "text": "v"}
+    235. {"kind": "token", "text": " /"}
+    236. {"kind": "token", "text": "opt"}
+    237. {"kind": "token", "text": "/m"}
+    238. {"kind": "token", "text": "os"}
+    239. {"kind": "token", "text": "quit"}
+    240. {"kind": "token", "text": "to"}
+    241. {"kind": "token", "text": "/config"}
+    242. {"kind": "token", "text": ":/"}
+    243. {"kind": "token", "text": "mos"}
+    244. {"kind": "token", "text": "quit"}
+    245. {"kind": "token", "text": "to"}
+    246. {"kind": "token", "text": "/config"}
+    247. {"kind": "token", "text": " -"}
+    248. {"kind": "token", "text": "v"}
+    249. {"kind": "token", "text": " /"}
+    250. {"kind": "token", "text": "opt"}
+    251. {"kind": "token", "text": "/m"}
+    252. {"kind": "token", "text": "os"}
+    253. {"kind": "token", "text": "quit"}
+    254. {"kind": "token", "text": "to"}
+    255. {"kind": "token", "text": "/data"}
+    256. {"kind": "token", "text": ":/"}
+    257. {"kind": "token", "text": "mos"}
+    258. {"kind": "token", "text": "quit"}
+    259. {"kind": "token", "text": "to"}
+    260. {"kind": "token", "text": "/data"}
+    261. {"kind": "token", "text": " -"}
+    262. {"kind": "token", "text": "v"}
+    263. {"kind": "token", "text": " /"}
+    264. {"kind": "token", "text": "opt"}
+    265. {"kind": "token", "text": "/m"}
+    266. {"kind": "token", "text": "os"}
+    267. {"kind": "token", "text": "quit"}
+    268. {"kind": "token", "text": "to"}
+    269. {"kind": "token", "text": "/log"}
+    270. {"kind": "token", "text": ":/"}
+    271. {"kind": "token", "text": "mos"}
+    272. {"kind": "token", "text": "quit"}
+    273. {"kind": "token", "text": "to"}
+    274. {"kind": "token", "text": "/log"}
+    275. {"kind": "token", "text": " eclipse"}
+    276. {"kind": "token", "text": "-m"}
+    277. {"kind": "token", "text": "os"}
+    278. {"kind": "token", "text": "quit"}
+    279. {"kind": "token", "text": "to"}
+    280. {"kind": "token", "text": "\n\n2"}
+    281. {"kind": "token", "text": "."}
+    282. {"kind": "token", "text": " Add"}
+    283. {"kind": "token", "text": " user"}
+    284. {"kind": "token", "text": " authentication"}
+    285. {"kind": "token", "text": " ("}
+    286. {"kind": "token", "text": "recommended"}
+    287. {"kind": "token", "text": ")"}
+    288. {"kind": "token", "text": "\n-"}
+    289. {"kind": "token", "text": " Enter"}
+    290. {"kind": "token", "text": " the"}
+    291. {"kind": "token", "text": " running"}
+    292. {"kind": "token", "text": " container"}
+    293. {"kind": "token", "text": ":"}
+    294. {"kind": "token", "text": " sudo"}
+    295. {"kind": "token", "text": " docker"}
+    296. {"kind": "token", "text": " exec"}
+    297. {"kind": "token", "text": " -"}
+    298. {"kind": "token", "text": "ti"}
+    299. {"kind": "token", "text": " <container"}
+    300. {"kind": "token", "text": "_name"}
+    301. {"kind": "token", "text": ">"}
+    302. {"kind": "token", "text": " /"}
+    303. {"kind": "token", "text": "bin"}
+    304. {"kind": "token", "text": "/sh"}
+    305. {"kind": "token", "text": "\n-"}
+    306. {"kind": "token", "text": " Generate"}
+    307. {"kind": "token", "text": " a"}
+    308. {"kind": "token", "text": " user"}
+    309. {"kind": "token", "text": " with"}
+    310. {"kind": "token", "text": " the"}
+    311. {"kind": "token", "text": " Mos"}
+    312. {"kind": "token", "text": "quit"}
+    313. {"kind": "token", "text": "to"}
+    314. {"kind": "token", "text": " password"}
+    315. {"kind": "token", "text": " tool"}
+    316. {"kind": "token", "text": " ("}
+    317. {"kind": "token", "text": "e"}
+    318. {"kind": "token", "text": ".g"}
+    319. {"kind": "token", "text": "."}
+    320. {"kind": "token", "text": " user"}
+    321. {"kind": "token", "text": " \""}
+    322. {"kind": "token", "text": "admin"}
+    323. {"kind": "token", "text": "\"):"}
+    324. {"kind": "token", "text": "\n  mos"}
+    325. {"kind": "token", "text": "quit"}
+    326. {"kind": "token", "text": "to"}
+    327. {"kind": "token", "text": "_passwd"}
+    328. {"kind": "token", "text": " -"}
+    329. {"kind": "token", "text": "c"}
+    330. {"kind": "token", "text": " /"}
+    331. {"kind": "token", "text": "mos"}
+    332. {"kind": "token", "text": "quit"}
+    333. {"kind": "token", "text": "to"}
+    334. {"kind": "token", "text": "/config"}
+    335. {"kind": "token", "text": "/pass"}
+    336. {"kind": "token", "text": "wd"}
+    337. {"kind": "token", "text": ".txt"}
+    338. {"kind": "token", "text": " admin"}
+    339. {"kind": "token", "text": "\n-"}
+    340. {"kind": "token", "text": " Edit"}
+    341. {"kind": "token", "text": " mos"}
+    342. {"kind": "token", "text": "quit"}
+    343. {"kind": "token", "text": "to"}
+    344. {"kind": "token", "text": ".conf"}
+    345. {"kind": "token", "text": " to"}
+    346. {"kind": "token", "text": " uncomment"}
+    347. {"kind": "token", "text": "/add"}
+    348. {"kind": "token", "text": ":"}
+    349. {"kind": "token", "text": "\n  allow"}
+    350. {"kind": "token", "text": "_an"}
+    351. {"kind": "token", "text": "onymous"}
+    352. {"kind": "token", "text": " false"}
+    353. {"kind": "token", "text": "\n  password"}
+    354. {"kind": "token", "text": "_file"}
+    355. {"kind": "token", "text": " /"}
+    356. {"kind": "token", "text": "mos"}
+    357. {"kind": "token", "text": "quit"}
+    358. {"kind": "token", "text": "to"}
+    359. {"kind": "token", "text": "/config"}
+    360. {"kind": "token", "text": "/pass"}
+    361. {"kind": "token", "text": "wd"}
+    362. {"kind": "token", "text": ".txt"}
+    363. {"kind": "token", "text": "\n-"}
+    364. {"kind": "token", "text": " Restart"}
+    365. {"kind": "token", "text": " the"}
+    366. {"kind": "token", "text": " container"}
+    367. {"kind": "token", "text": "."}
+    368. {"kind": "token", "text": " The"}
+    369. {"kind": "token", "text": " user"}
+    370. {"kind": "token", "text": " persists"}
+    371. {"kind": "token", "text": " because"}
+    372. {"kind": "token", "text": " the"}
+    373. {"kind": "token", "text": " config"}
+    374. {"kind": "token", "text": " directory"}
+    375. {"kind": "token", "text": " is"}
+    376. {"kind": "token", "text": " mounted"}
+    377. {"kind": "token", "text": " from"}
+    378. {"kind": "token", "text": " the"}
+    379. {"kind": "token", "text": " host"}
+    380. {"kind": "token", "text": "."}
+    381. {"kind": "token", "text": "\n\n3"}
+    382. {"kind": "token", "text": "."}
+    383. {"kind": "token", "text": " Connect"}
+    384. {"kind": "token", "text": " your"}
+    385. {"kind": "token", "text": " camera"}
+    386. {"kind": "token", "text": " to"}
+    387. {"kind": "token", "text": " the"}
+    388. {"kind": "token", "text": " broker"}
+    389. {"kind": "token", "text": "\nOpen"}
+    390. {"kind": "token", "text": " your"}
+    391. {"kind": "token", "text": " camera"}
+    392. {"kind": "token", "text": "'s"}
+    393. {"kind": "token", "text": " web"}
+    394. {"kind": "token", "text": " user"}
+    395. {"kind": "token", "text": " interface"}
+    396. {"kind": "token", "text": " and"}
+    397. {"kind": "token", "text": " go"}
+    398. {"kind": "token", "text": " to"}
+    399. {"kind": "token", "text": " the"}
+    400. {"kind": "token", "text": " MQTT"}
+    401. {"kind": "token", "text": " Broker"}
+    402. {"kind": "token", "text": " Configuration"}
+    403. {"kind": "token", "text": " section"}
+    404. {"kind": "token", "text": "."}
+    405. {"kind": "token", "text": " Enter"}
+    406. {"kind": "token", "text": ":"}
+    407. {"kind": "token", "text": "\n-"}
+    408. {"kind": "token", "text": " The"}
+    409. {"kind": "token", "text": " IP"}
+    410. {"kind": "token", "text": " address"}
+    411. {"kind": "token", "text": " of"}
+    412. {"kind": "token", "text": " the"}
+    413. {"kind": "token", "text": " machine"}
+    414. {"kind": "token", "text": " running"}
+    415. {"kind": "token", "text": " the"}
+    416. {"kind": "token", "text": " broker"}
+    417. {"kind": "token", "text": " ("}
+    418. {"kind": "token", "text": "e"}
+    419. {"kind": "token", "text": ".g"}
+    420. {"kind": "token", "text": "."}
+    421. {"kind": "token", "text": " 1"}
+    422. {"kind": "token", "text": "9"}
+    423. {"kind": "token", "text": "2"}
+    424. {"kind": "token", "text": "."}
+    425. {"kind": "token", "text": "1"}
+    426. {"kind": "token", "text": "6"}
+    427. {"kind": "token", "text": "8"}
+    428. {"kind": "token", "text": "."}
+    429. {"kind": "token", "text": "2"}
+    430. {"kind": "token", "text": "."}
+    431. {"kind": "token", "text": "1"}
+    432. {"kind": "token", "text": "1"}
+    433. {"kind": "token", "text": ")"}
+    434. {"kind": "token", "text": "\n-"}
+    435. {"kind": "token", "text": " The"}
+    436. {"kind": "token", "text": " MQTT"}
+    437. {"kind": "token", "text": " port"}
+    438. {"kind": "token", "text": " ("}
+    439. {"kind": "token", "text": "default"}
+    440. {"kind": "token", "text": " 1"}
+    441. {"kind": "token", "text": "8"}
+    442. {"kind": "token", "text": "8"}
+    443. {"kind": "token", "text": "3"}
+    444. {"kind": "token", "text": " for"}
+    445. {"kind": "token", "text": " Mos"}
+    446. {"kind": "token", "text": "quit"}
+    447. {"kind": "token", "text": "to"}
+    448. {"kind": "token", "text": ")"}
+    449. {"kind": "token", "text": "\n-"}
+    450. {"kind": "token", "text": " The"}
+    451. {"kind": "token", "text": " username"}
+    452. {"kind": "token", "text": "/password"}
+    453. {"kind": "token", "text": " you"}
+    454. {"kind": "token", "text": " created"}
+    455. {"kind": "token", "text": " ("}
+    456. {"kind": "token", "text": "e"}
+    457. {"kind": "token", "text": ".g"}
+    458. {"kind": "token", "text": "."}
+    459. {"kind": "token", "text": " admin"}
+    460. {"kind": "token", "text": "/"}
+    461. {"kind": "token", "text": "inst"}
+    462. {"kind": "token", "text": "ar"}
+    463. {"kind": "token", "text": ")"}
+    464. {"kind": "token", "text": "\n\n4"}
+    465. {"kind": "token", "text": "."}
+    466. {"kind": "token", "text": " ("}
+    467. {"kind": "token", "text": "Optional"}
+    468. {"kind": "token", "text": ")"}
+    469. {"kind": "token", "text": " Use"}
+    470. {"kind": "token", "text": " the"}
+    471. {"kind": "token", "text": " broker"}
+    472. {"kind": "token", "text": " with"}
+    473. {"kind": "token", "text": " automation"}
+    474. {"kind": "token", "text": " software"}
+    475. {"kind": "token", "text": "\nThe"}
+    476. {"kind": "token", "text": " wiki"}
+    477. {"kind": "token", "text": " has"}
+    478. {"kind": "token", "text": " follow"}
+    479. {"kind": "token", "text": "-up"}
+    480. {"kind": "token", "text": " guides"}
+    481. {"kind": "token", "text": " for"}
+    482. {"kind": "token", "text": " connecting"}
+    483. {"kind": "token", "text": " Node"}
+    484. {"kind": "token", "text": "-"}
+    485. {"kind": "token", "text": "RED"}
+    486. {"kind": "token", "text": ","}
+    487. {"kind": "token", "text": " Open"}
+    488. {"kind": "token", "text": "H"}
+    489. {"kind": "token", "text": "AB"}
+    490. {"kind": "token", "text": ","}
+    491. {"kind": "token", "text": " io"}
+    492. {"kind": "token", "text": "Broker"}
+    493. {"kind": "token", "text": ","}
+    494. {"kind": "token", "text": " Ath"}
+    495. {"kind": "token", "text": "om"}
+    496. {"kind": "token", "text": " Home"}
+    497. {"kind": "token", "text": "y"}
+    498. {"kind": "token", "text": ","}
+    499. {"kind": "token", "text": " and"}
+    500. {"kind": "token", "text": " Cloud"}
+    501. {"kind": "token", "text": "MQ"}
+    502. {"kind": "token", "text": "TT"}
+    503. {"kind": "token", "text": " to"}
+    504. {"kind": "token", "text": " the"}
+    505. {"kind": "token", "text": " same"}
+    506. {"kind": "token", "text": " broker"}
+    507. {"kind": "token", "text": "."}
+    508. {"kind": "token", "text": "\n\nSources"}
+    509. {"kind": "token", "text": ":"}
+    510. {"kind": "token", "text": "\n-"}
+    511. {"kind": "token", "text": " https"}
+    512. {"kind": "token", "text": "://"}
+    513. {"kind": "token", "text": "wiki"}
+    514. {"kind": "token", "text": ".in"}
+    515. {"kind": "token", "text": "star"}
+    516. {"kind": "token", "text": ".com"}
+    517. {"kind": "token", "text": "/en"}
+    518. {"kind": "token", "text": "/"}
+    519. {"kind": "token", "text": "Advanced"}
+    520. {"kind": "token", "text": "_User"}
+    521. {"kind": "token", "text": "/"}
+    522. {"kind": "token", "text": "INST"}
+    523. {"kind": "token", "text": "AR"}
+    524. {"kind": "token", "text": "_M"}
+    525. {"kind": "token", "text": "Q"}
+    526. {"kind": "token", "text": "TT"}
+    527. {"kind": "token", "text": "_B"}
+    528. {"kind": "token", "text": "roker"}
+    529. {"kind": "token", "text": "/M"}
+    530. {"kind": "token", "text": "os"}
+    531. {"kind": "token", "text": "quit"}
+    532. {"kind": "token", "text": "to"}
+    533. {"kind": "token", "text": "/"}
+    534. {"kind": "token", "text": "\n-"}
+    535. {"kind": "token", "text": " https"}
+    536. {"kind": "token", "text": "://"}
+    537. {"kind": "token", "text": "wiki"}
+    538. {"kind": "token", "text": ".in"}
+    539. {"kind": "token", "text": "star"}
+    540. {"kind": "token", "text": ".com"}
+    541. {"kind": "token", "text": "/en"}
+    542. {"kind": "token", "text": "/"}
+    543. {"kind": "token", "text": "Advanced"}
+    544. {"kind": "token", "text": "_User"}
+    545. {"kind": "token", "text": "/"}
+    546. {"kind": "token", "text": "INST"}
+    547. {"kind": "token", "text": "AR"}
+    548. {"kind": "token", "text": "_M"}
+    549. {"kind": "token", "text": "Q"}
+    550. {"kind": "token", "text": "TT"}
+    551. {"kind": "token", "text": "_B"}
+    552. {"kind": "token", "text": "roker"}
+    553. {"kind": "token", "text": "/"}
+    554. {"kind": "token", "text": "Cloud"}
+    555. {"kind": "token", "text": "_M"}
+    556. {"kind": "token", "text": "Q"}
+    557. {"kind": "token", "text": "TT"}
+    558. {"kind": "token", "text": "/"}
+    559. {"kind": "token", "text": "\n-"}
+    560. {"kind": "token", "text": " https"}
+    561. {"kind": "token", "text": "://"}
+    562. {"kind": "token", "text": "wiki"}
+    563. {"kind": "token", "text": ".in"}
+    564. {"kind": "token", "text": "star"}
+    565. {"kind": "token", "text": ".com"}
+    566. {"kind": "token", "text": "/en"}
+    567. {"kind": "token", "text": "/"}
+    568. {"kind": "token", "text": "Advanced"}
+    569. {"kind": "token", "text": "_User"}
+    570. {"kind": "token", "text": "/"}
+    571. {"kind": "token", "text": "INST"}
+    572. {"kind": "token", "text": "AR"}
+    573. {"kind": "token", "text": "_M"}
+    574. {"kind": "token", "text": "Q"}
+    575. {"kind": "token", "text": "TT"}
+    576. {"kind": "token", "text": "_B"}
+    577. {"kind": "token", "text": "roker"}
+    578. {"kind": "token", "text": "/"}
+    579. {"kind": "token", "text": "Node"}
+    580. {"kind": "token", "text": "-"}
+    581. {"kind": "token", "text": "RED"}
+    582. {"kind": "token", "text": "/"}
+    583. {"kind": "token", "text": "\n-"}
+    584. {"kind": "token", "text": " https"}
+    585. {"kind": "token", "text": "://"}
+    586. {"kind": "token", "text": "wiki"}
+    587. {"kind": "token", "text": ".in"}
+    588. {"kind": "token", "text": "star"}
+    589. {"kind": "token", "text": ".com"}
+    590. {"kind": "token", "text": "/en"}
+    591. {"kind": "token", "text": "/"}
+    592. {"kind": "token", "text": "Advanced"}
+    593. {"kind": "token", "text": "_User"}
+    594. {"kind": "token", "text": "/"}
+    595. {"kind": "token", "text": "INST"}
+    596. {"kind": "token", "text": "AR"}
+    597. {"kind": "token", "text": "_M"}
+    598. {"kind": "token", "text": "Q"}
+    599. {"kind": "token", "text": "TT"}
+    600. {"kind": "token", "text": "_B"}
+    601. {"kind": "token", "text": "roker"}
+    602. {"kind": "token", "text": "/Open"}
+    603. {"kind": "token", "text": "H"}
+    604. {"kind": "token", "text": "AB"}
+    605. {"kind": "token", "text": "2"}
+    606. {"kind": "token", "text": "/"}
+    607. {"kind": "token", "text": "\n-"}
+    608. {"kind": "token", "text": " https"}
+    609. {"kind": "token", "text": "://"}
+    610. {"kind": "token", "text": "wiki"}
+    611. {"kind": "token", "text": ".in"}
+    612. {"kind": "token", "text": "star"}
+    613. {"kind": "token", "text": ".com"}
+    614. {"kind": "token", "text": "/en"}
+    615. {"kind": "token", "text": "/"}
+    616. {"kind": "token", "text": "Advanced"}
+    617. {"kind": "token", "text": "_User"}
+    618. {"kind": "token", "text": "/"}
+    619. {"kind": "token", "text": "INST"}
+    620. {"kind": "token", "text": "AR"}
+    621. {"kind": "token", "text": "_M"}
+    622. {"kind": "token", "text": "Q"}
+    623. {"kind": "token", "text": "TT"}
+    624. {"kind": "token", "text": "_B"}
+    625. {"kind": "token", "text": "roker"}
+    626. {"kind": "token", "text": "/A"}
+    627. {"kind": "token", "text": "th"}
+    628. {"kind": "token", "text": "om"}
+    629. {"kind": "token", "text": "_H"}
+    630. {"kind": "token", "text": "ome"}
+    631. {"kind": "token", "text": "y"}
+    632. {"kind": "token", "text": "_M"}
+    633. {"kind": "token", "text": "Q"}
+    634. {"kind": "token", "text": "TT"}
+    635. {"kind": "token", "text": "_Client"}
+    636. {"kind": "token", "text": "/"}
+    637. {"kind": "token", "text": "\n\nIf"}
+    638. {"kind": "token", "text": " you"}
+    639. {"kind": "token", "text": " tell"}
+    640. {"kind": "token", "text": " me"}
+    641. {"kind": "token", "text": " which"}
+    642. {"kind": "token", "text": " broker"}
+    643. {"kind": "token", "text": " you"}
+    644. {"kind": "token", "text": " want"}
+    645. {"kind": "token", "text": " to"}
+    646. {"kind": "token", "text": " use"}
+    647. {"kind": "token", "text": " ("}
+    648. {"kind": "token", "text": "Mos"}
+    649. {"kind": "token", "text": "quit"}
+    650. {"kind": "token", "text": "to"}
+    651. {"kind": "token", "text": ","}
+    652. {"kind": "token", "text": " Cloud"}
+    653. {"kind": "token", "text": "MQ"}
+    654. {"kind": "token", "text": "TT"}
+    655. {"kind": "token", "text": ","}
+    656. {"kind": "token", "text": " or"}
+    657. {"kind": "token", "text": " another"}
+    658. {"kind": "token", "text": ")"}
+    659. {"kind": "token", "text": " and"}
+    660. {"kind": "token", "text": " what"}
+    661. {"kind": "token", "text": " your"}
+    662. {"kind": "token", "text": " camera"}
+    663. {"kind": "token", "text": " model"}
+    664. {"kind": "token", "text": " is"}
+    665. {"kind": "token", "text": ","}
+    666. {"kind": "token", "text": " I"}
+    667. {"kind": "token", "text": " can"}
+    668. {"kind": "token", "text": " walk"}
+    669. {"kind": "token", "text": " you"}
+    670. {"kind": "token", "text": " through"}
+    671. {"kind": "token", "text": " the"}
+    672. {"kind": "token", "text": " exact"}
+    673. {"kind": "token", "text": " steps"}
+    674. {"kind": "token", "text": " for"}
+    675. {"kind": "token", "text": " your"}
+    676. {"kind": "token", "text": " setup"}
+    677. {"kind": "token", "text": "."}
+    678. {"kind": "done", "text": "Configuring the INSTAR MQTT broker involves two parts: setting up an MQTT broker (server) and then pointing your camera at it. Here's an overview based on the official wiki.\n\n1. Choose and run an MQTT…"}
+  assertions : PASS
+
+== SMOKE CASE DE: Wie richte ich den INSTAR MQTT-Broker ein? ==
+  stray cleanup: pids (none) (agent binaries + their webkit children, reaped before launch)
+  launch cwd : /tmp/opencode/smoke-go/de
+  env        : DISPLAY=:0, HOME=/home/kentaro, LANG=C.UTF-8, PATH=/usr/local/bin:/usr/bin:/bin, WAYLAND_DISPLAY=wayland-1, XDG_RUNTIME_DIR=/run/user/1000, XDG_SESSION_TYPE=wayland
+  alive?     : True (after our teardown exit code 0)
+  children   : ['webkitnetworkpr', 'webkitwebproces']
+  hook saw   : 4 requests (2 POSTs)
+  events     : 2
+  event stream:
+    1. {"kind": "status", "code": "thinking"}
+    2. {"kind": "error", "text": "Ollama unreachable at http://localhost:11434/v1: Post \"http://localhost:11434/v1/chat/completions\": context deadline exceeded"}
+  assertions : FAIL
+    - [de] terminal is 'error', expected done
+
+== SMOKE CASE DOWN: How do I configure the INSTAR MQTT broker? ==
+  stray cleanup: pids (none) (agent binaries + their webkit children, reaped before launch)
+  launch cwd : /tmp/opencode/smoke-go/down
+  env        : DISPLAY=:0, HOME=/home/kentaro, LANG=C.UTF-8, LLM_BASE_URL=http://127.0.0.1:9, PATH=/usr/local/bin:/usr/bin:/bin, WAYLAND_DISPLAY=wayland-1, XDG_RUNTIME_DIR=/run/user/1000, XDG_SESSION_TYPE=wayland
+  alive?     : True (after our teardown exit code 0)
+  children   : ['webkitnetworkpr', 'webkitwebproces']
+  hook saw   : 3 requests (2 POSTs)
+  events     : 2
+  event stream:
+    1. {"kind": "status", "code": "thinking"}
+    2. {"kind": "error", "text": "Ollama unreachable at http://127.0.0.1:9: Post \"http://127.0.0.1:9/chat/completions\": dial tcp 127.0.0.1:9: connect: connection refused"}
+  assertions : PASS
+
+  self-containedness: ldd: all shared objects resolved (self-contained; needs only system WebKitGTK/GTK libs)
+
+== SMOKE VERDICT: FAIL ==
+  - [de] terminal is 'error', expected done

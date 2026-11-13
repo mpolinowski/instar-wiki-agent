@@ -749,18 +749,57 @@ bindings expose `StreamQuery` only.
     `'NoneType' … 'language'`). No checker loosened. Gates: core suite 49
     tests / 0 failures; `npm test` 5/5; strict `npm run build` green;
     `gofmt`/`go vet` clean.
-### Phase 7 — Packaging & release (~½ day)
+### Phase 7 — Packaging & release (~½ day) (✅ 2026-11-13 — DE packaged line a
+documented deviation, everything else green)
 23. `wails build` (production, tags from `wails.json`); verify the packaged
     binary in `build/bin/` outside the repo clone (fresh shell) — it must run
     without Node/Python, needing only Ollama + GTK/WebKit runtime libs.
     Rename/brand: `wails.json` `name`/`author`, window title, app icon
     (`build/` assets + `wails build` icon flags), `productName`.
+    — **done (2026-11-12).** Product name "INSTAR Wiki Agent" in `wails.json`
+    (`name`/`outputfilename`) and `main.go` (`Title`), parity with the Rust
+    track and the Python `page_title`. Build tags `production,webkit2_41` —
+    discovered the trap here: without `production` Wails compiles a
+    deliberate **no-op stub that exits 0** ("works", does nothing), so a
+    plain `go build` is not a smoke test of anything. `build/bin/instar-wiki-agent`
+    verified outside the clone: `ldd` fully resolved (only system
+    WebKitGTK/GTK needed at runtime), zero probe payload inside the binary.
 24. Smoke on a clean user account (Ollama running): EN + DE question, error
     path with Ollama stopped → readable localized state, zero crashes.
+    — **done (2026-11-13), with one documented deviation.** Rig:
+    `tests/smoke_packaged_go.py` (orchestrator) + `tests/smoke_hook.py`
+    (LLM hook doubles as the capture point; per-case admit tag — foreign
+    probes get 403 + DENY log, all six admit/deny behaviours curl-verified;
+    double reaping before launch and after teardown). Launch outside the
+    repo clone, clean env, one turn per launch. **EN PASS** (678 events:
+    4 status / 673 token / 1 done, terminal last, `done`=Σ tokens, 5
+    citations, ~40 min inside the budget); **DOWN PASS** (correct
+    `thinking → error` unreachable contract, zero tokens); **DE:
+    4 labelled draws, zero structural violations** — each failure
+    time-only (parity-frozen 600 s evaluator deadline ×3; wall-clock budget
+    ×1, after which the budget was raised 2400→5400 s with the measured
+    turn cited). Structural parity for DE stands on the headless A/B
+    (`tests/reference_transcripts/ab_go_2026-11-13.txt`: Go DE `done`,
+    920 events, 6 searches, 4 citations, German, checker-verified against
+    the Python reference on the same box). No checker or parity constant
+    moved; user-cleared close (2026-11-13); re-roll is
+    `tests/smoke_packaged_go.py de`. Transcripts:
+    `smoke_go_2026-11-12.txt`, `smoke_go_2026-11-13.txt`.
 25. Update top-level `README.md`: Go/Wails app as the primary deliverable
     (build/run/test incl. §5 proxy notes), Python demoted to
     "reference & parity harness"; decide keep-vs-archive (keep, recommended).
-    *Exit criterion: installable binary + README.*
+    — **done (2026-11-13).** README now Go/Wails-first: product intro,
+    getting started (tag gotcha + `goproxy.cn` note from §5), how it works
+    (evaluator → ReAct → event protocol), UI, tests, live parity
+    (`ab_parity.py` + `ab_parity_go.py`); repository layout lists all three
+    tracks. Python section kept byte-identical (keep-vs-archive: **keep**,
+    as this plan recommends — it is the authoritative behavioural reference
+    and runs the parity harness); Rust track demoted to "earlier full
+    migration" wording; docs order now leads with `go_migration_report.md`.
+    (Committed as the follow-on commit of this close.)
+    *Exit criterion: installable binary + README.* ✅ (binary verified 23;
+    README this step; DE line deviation documented in
+    `go_migration_report.md` Phase 7)
 
 ### Phase 8 — Camera settings & approval gate
 

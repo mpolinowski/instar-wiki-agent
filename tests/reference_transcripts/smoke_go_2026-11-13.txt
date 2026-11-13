@@ -1,0 +1,76 @@
+========================================================================
+INSTAR wiki agent — packaged-app smoke (Go track, Phase 7, step 24)
+Date:      2026-11-13
+Binary    : production-flags compile (tags production,webkit2_41) + embedded e2e probe
+Launch    : outside the repo clone, clean env, one turn per launch; one hook per case,
+             capture admitted by per-case path tag (cross-case/stale probes are 403 + DENY-logged)
+Ollama    : local Ollama qwen3.8:latest (up cases); down case = LLM_BASE_URL dead port 127.0.0.1:9
+Note      : box has no second login account — 'clean account' executed as clean env + fresh shell
+========================================================================
+
+== SMOKE CASE DE: Wie richte ich den INSTAR MQTT-Broker ein? ==
+  stray cleanup: pids (none) (agent binaries + their webkit children, reaped before launch)
+  launch cwd : /tmp/opencode/smoke-go/de
+  env        : DISPLAY=:0, HOME=/home/kentaro, LANG=C.UTF-8, PATH=/usr/local/bin:/usr/bin:/bin, WAYLAND_DISPLAY=wayland-1, XDG_RUNTIME_DIR=/run/user/1000, XDG_SESSION_TYPE=wayland
+  alive?     : True (after our teardown exit code 0)
+  children   : ['webkitnetworkpr', 'webkitwebproces']
+  hook saw   : 7 requests (4 POSTs)
+  events     : 4
+  event stream:
+    1. {"kind": "status", "code": "thinking"}
+    2. {"kind": "status", "code": "search"}
+    3. {"kind": "status", "code": "search"}
+    4. {"kind": "status", "code": "search"}
+  assertions : FAIL
+    - [de] no terminal event within the budget
+
+  self-containedness: ldd: all shared objects resolved (self-contained; needs only system WebKitGTK/GTK libs)
+
+== SMOKE VERDICT: FAIL ==
+  - [de] no terminal event within the budget
+
+========================================================================
+RE-RUN (DE)
+========================================================================
+
+== SMOKE CASE DE: Wie richte ich den INSTAR MQTT-Broker ein? ==
+  stray cleanup: pids (none) (agent binaries + their webkit children, reaped before launch)
+  launch cwd : /tmp/opencode/smoke-go/de
+  env        : DISPLAY=:0, HOME=/home/kentaro, LANG=C.UTF-8, PATH=/usr/local/bin:/usr/bin:/bin, WAYLAND_DISPLAY=wayland-1, XDG_RUNTIME_DIR=/run/user/1000, XDG_SESSION_TYPE=wayland
+  alive?     : True (after our teardown exit code 0)
+  children   : ['webkitnetworkpr', 'webkitwebproces']
+  hook saw   : 4 requests (2 POSTs)
+  events     : 2
+  event stream:
+    1. {"kind": "status", "code": "thinking"}
+    2. {"kind": "error", "text": "Ollama unreachable at http://localhost:11434/v1: Post \"http://localhost:11434/v1/chat/completions\": context deadline exceeded"}
+  assertions : FAIL
+    - [de] terminal is 'error', expected done
+
+  self-containedness: ldd: all shared objects resolved (self-contained; needs only system WebKitGTK/GTK libs)
+
+== SMOKE VERDICT: FAIL ==
+  - [de] terminal is 'error', expected done
+
+========================================================================
+RE-RUN (DE)
+========================================================================
+
+== SMOKE CASE DE: Wie richte ich den INSTAR MQTT-Broker ein? ==
+  stray cleanup: pids (none) (agent binaries + their webkit children, reaped before launch)
+  launch cwd : /tmp/opencode/smoke-go/de
+  env        : DISPLAY=:0, HOME=/home/kentaro, LANG=C.UTF-8, PATH=/usr/local/bin:/usr/bin:/bin, WAYLAND_DISPLAY=wayland-1, XDG_RUNTIME_DIR=/run/user/1000, XDG_SESSION_TYPE=wayland
+  alive?     : True (after our teardown exit code 0)
+  children   : ['webkitnetworkpr', 'webkitwebproces']
+  hook saw   : 4 requests (2 POSTs)
+  events     : 2
+  event stream:
+    1. {"kind": "status", "code": "thinking"}
+    2. {"kind": "error", "text": "Ollama unreachable at http://localhost:11434/v1: Post \"http://localhost:11434/v1/chat/completions\": context deadline exceeded"}
+  assertions : FAIL
+    - [de] terminal is 'error', expected done
+
+  self-containedness: ldd: all shared objects resolved (self-contained; needs only system WebKitGTK/GTK libs)
+
+== SMOKE VERDICT: FAIL ==
+  - [de] terminal is 'error', expected done

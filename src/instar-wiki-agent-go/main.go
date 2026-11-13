@@ -22,7 +22,9 @@ func main() {
 
 	// Create application with options
 	err := wails.Run(&options.App{
-		Title:  "instar-wiki-agent-go",
+	// Product name, matching the Rust track's productName, the Python
+	// page_title, and the frontend document title (all "INSTAR Wiki Agent").
+	Title:  "INSTAR Wiki Agent",
 		Width:  1024,
 		Height: 768,
 		AssetServer: &assetserver.Options{
