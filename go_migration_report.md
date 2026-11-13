@@ -701,3 +701,118 @@ Every phase closes with: green gate → plan ticked → report entry → commit.
   with the structural parity proof in hand**, rather than a
   superstitious fifth roll. That is exactly the difference between a
   parity claim and a parity *artifact*.
+
+## Phase 8 — Camera settings & approval gate
+
+*Executed as discrete steps (the protocol Rust Phase 8 established):
+work → all suites green → plan marks the step ✅ with its exit evidence
+→ this report appends the step (issues + time) → commit. One step per
+context window; a half-finished step is documented in the plan, so the
+next session resumes from a file, not from memory.*
+
+### Step 1 — Core camera port (registry + device I/O + env config) ✅ DONE 2026-11-14
+
+- **Delivered**
+  - `core/commands.go` (NEW, 936 lines): the 20-command registry ported 1:1
+    from `commands.py::COMMANDS` — field kinds (toggle / int-range / choice /
+    text / hex / polygon / 96-slot schedule), `ValidateKey`, `ValidateParams`,
+    `ValidateChanges` (incl. the bool-is-not-an-int, flat-carries-a-key,
+    not-a-JSON-object, duplicate-key and 16-cap rejections),
+    `CommandReference()`, `FormatChangeLines()`, frame-bound constants, and
+    the py-repr/str shims (`pyRepr` — `True/False`, single-quoted strings;
+    `pyStr` — JSON `50` renders `"50"`, not `"50.0"`; `isPyStrOrInt`
+    excludes bools and fractional floats) that make the error strings
+    byte-pinned.
+  - `core/camera.go` (NEW, 439 lines): `ParseFlat` / `ParseGroup` (line-based
+    parsers for `field="v";`, `field[N]="v";`, `field['label']="v";`,
+    `cmd`/`response` noise untouched), `DeviceRequest` (fixed CGI path,
+    Basic auth, per-request timeout, invalid-CGI-path guard, **empty-200-body
+    → hard error**, non-200 → hard error, and the wire-captured
+    `response="…"≠200` refusal line treated as failure, `response="200"`
+    accepted), ordered `[]Param` wire format (`cmd` must lead the query —
+    `url.Values.Encode()` would sort and break it), `BuildWrite` (merged
+    full-field write: current state + validated overrides, per-key for groups,
+    no partial writes), `ExecutePlan` (revalidate → read → one merged write
+    per change → read-back → per-key `verified` report, exact Python failure
+    message families), `NewPlanID` (6 bytes `crypto/rand` =
+    `uuid.uuid4().hex[:12]` parity).
+  - `core/settings.go` (NEW, 407 lines): stdlib-only `.env` loader
+    (KEY=VALUE, `#` comments, blank lines, `export ` prefix, optional
+    quotes, real env wins, absent file is a normal state — no
+    `joho/godotenv` in go.mod), `findProjectRoot` (≤10 levels up from cwd
+    on the `assets/object-detection/` marker, like the Rust app),
+    `LoadSettings` / `LoadSettingsFromEnv` (deterministic split), typed
+    `DeviceConfig` (device section **optional** — missing
+    `INSTAR_DEVICE_URL` = unconfigured, never a config error; presence with
+    path/query/embedded credentials rejected with the Python messages),
+    `WikiConfig` + `ScrapeHosts` gate, `LLMConfig` (temperature/top-p range
+    0..1 with the Python messages, ``""``→`"ollama"` key fallback), the
+    verbatim `Missing required environment variable …` message, and the fixed
+    defaults `max_plan_age_seconds = 600`, `max_response_length = 10000`.
+    Validation order mirrors Python `get_settings()` expression order.
+  - Tests: `core/commands_test.go` (NEW, 476 lines, 21 top-level tests
+    incl. the 12-case mirror of the `tests/test_camera.py` rejection suite
+    with the same byte-pinned fragments, bool/flat-key/bad-entry/16-cap
+    rejections, `BuildWrite` wire-order pin) + `core/settings_test.go`
+    (NEW, 326 lines, 18 top-level tests: device optionality +
+    `NO_CAMERA_MESSAGE` verbatim, URL/CGI-path/empty-body/refusal-body
+    guards with the pinned strings, `response="200"` acceptance,
+    query-order + Basic-auth wire pins, required-variable message parity,
+    temperature range/number messages, api-key fallback, defaults,
+    `ScrapeHosts`, dotenv semantics, project-root discovery).
+  - Evaluator parity hardening items from the step scope — already landed in
+    earlier phases; verified present, not re-landed:
+    `EvaluatorTemperature = 0.0` (core/config.go:19), `languageFromText`
+    fallback (core/evaluator.go:121), `NormalizeContent` content-as-array
+    (core/llm.go:366), pinned exhaustion message (core/evaluator.go:32).
+- **Green gate for the step (re-run at close 2026-11-14, not assumed):**
+  `gofmt` clean; `go vet ./...` clean; `go test ./...` green
+  (`instar-wiki-agent-go/core` ok 4.8 s — the only test package in the Go
+  module); `go build -tags 'production,webkit2_41'` exit 0 (the
+  `wails build` equivalent on this box); camera-less boot confirmed —
+  production binary launched with `INSTAR_DEVICE_URL` / `USERNAME` /
+  `PASSWORD` all unset, alive ≥6 s, clean SIGTERM shutdown, no config
+  error. Pinned strings sourced from `tests/test_camera.py` and
+  `src/instar_wiki_agent/commands.py` (incl. L517–526 plan-level messages).
+- **Issues hit & fixed**
+  1. **Validation scope bug: proposed fields vs the whole registry.** First
+     port validated every FIELD THE COMMAND REGISTERS, so a valid
+     `mdattr {"enable":"0"}` died with `rect: … got None` — Python's
+     `validate_params` only sees the fields the caller actually proposed
+     (`params.items()`). Caught immediately by the mirror tests (5 cases
+     red). Fixed to parity: only proposed fields are validated, in registry
+     order; unproposed fields ride into the write via `BuildWrite`'s
+     current-state merge, exactly as Python composes it.
+  2. **Plan shorthand vs the pinned reference.** The plan text writes the
+     CGI-path check as `^/param\.cgi$`; the byte-pinned Python check is
+     `startswith("/")` + not `"//"`, with message
+     `Invalid CGI path: {path!r}` — test-pinned against plain
+     `'param.cgi'`. Parity wins: implemented the Python check, kept the
+     message byte-for-byte, deviation documented in the plan tick.
+  3. **Go's strictness bit the test plumbing, not the port.** Three
+     test-side compile bugs — `t.Cleanup` called with an extra argument,
+     `append(list, m[]...)` spread of `map[string]any` into `[]any` (no
+     implicit conversion), a typo'd dotenv fixture key
+     (`ENVIROn_TEST_PLAIN`) that made one assertion compare absent-against-
+     absent and *pass by accident*. All caught by the compiler/gate or an
+     explicit re-read before close; all fixed.
+  4. **`dict.update` parity hidden in the merge order.** Python's
+     `build_write` updates the current-state dict with the overrides
+     (insertion position preserved, new keys appended); Go maps carry no
+     order, so `BuildWrite` replays the update on the ordered `[]Param`
+     slice — override-replace-in-place, new-key-append. Pinned by the
+     `BuildWrite` wire-order test.
+- **Deliberate dead code, flagged on purpose:** `ExecutePlan` /
+  `ValidateChanges` / `CurrentState` are unit-tested but **unreachable from
+  the running app** — the LLM still has no camera tools. Steps 2–5 wire
+  them; Step 4 makes `ResolveApproval` the only path into `ExecutePlan`.
+- **Time taken** two context-window sessions (implementation; then the
+  green-gate loop and close), one of them this morning — active time ≈3.5 h
+  combined (port, fix loop, wire tests, gate, boot check, docs); no
+  reliable per-session clock kept.
+- **Difficulty read:** broad but mechanical, and the byte-pinned mirror
+  suite carried most of the load — the only real trap was spec-vs-reference
+  drift (the plan's `^/param\.cgi$` shorthand vs the pinned Python behavior),
+  resolved the only honest way: follow the pinned bytes, document the
+  deviation. Step 2 is the first one where the running app actually talks
+  to the camera.

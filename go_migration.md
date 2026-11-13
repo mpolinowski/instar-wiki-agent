@@ -871,6 +871,35 @@ Known state: `executePlan` / `validateChanges` are unit-tested but
 **unreachable from the running app** — the LLM has no camera tools yet.
 Deliberate: that wiring is Steps 2–5.
 
+— **Done (2026-11-14) ✅** `core/commands.go` (NEW, 936 lines — registry,
+validators, `CommandReference`, `FormatChangeLines`, py-repr/str shims),
+`core/camera.go` (NEW, 439 lines — parsers, `DeviceRequest` with
+empty-body + `response="…"` refusal guards, `BuildWrite`, `ExecutePlan`,
+`NewPlanID`), `core/settings.go` (NEW, 407 lines — stdlib `.env` loader,
+typed `Settings`, `ConfigError`). 39 new top-level tests
+(`core/commands_test.go` 21 incl. the 12 byte-pinned rejection subtests,
+`core/settings_test.go` 18 incl. the wire-order + Basic-auth pins).
+Gate (re-run at close, not assumed): `go vet ./...` clean; `go test ./...`
+green (`core` ok 4.8 s); `go build -tags 'production,webkit2_41'` exit 0
+(the `wails build` equivalent on this box); camera-less boot confirmed
+(production binary, `INSTAR_DEVICE_URL/USERNAME/PASSWORD` unset → alive ≥6 s,
+clean shutdown, no config error). Evaluator hardening items (L857–863)
+verified present, not re-landed: `EvaluatorTemperature = 0.0`
+(config.go:19), `languageFromText` (evaluator.go:121), `NormalizeContent`
+(llm.go:366), pinned exhaustion message (evaluator.go:32).
+Documented deviations: (1) the CGI-path check follows the byte-pinned
+Python behavior (`startswith("/")`, not `"//"`, error
+`Invalid CGI path: {path!r}`), not the `^/param\.cgi$` shorthand in this
+plan text — the pinned test asserts a non-CGI path; (2) a plan with several
+bad fields reports the first failure in REGISTRY order, not JSON insertion
+order (no pinned test exercises multi-field failure); (3) `pyInt` rejects
+underscore digit separators which Python's `int()` accepts — micro-deviation,
+documented in-code, no fixture uses them; (4) the config port lives in NEW
+`core/settings.go` rather than `core/config.go` (already taken by the
+constants+prompts file — nothing clobbered); (5) wire params are an ordered
+`[]Param` slice — Go's `url.Values.Encode()` would sort keys and break the
+camera's require-`cmd`-first query.
+
 #### Step 2 — Read-only `investigate_device` tool
 
 - `App` gains access to loaded `Settings`; the Wails shell
