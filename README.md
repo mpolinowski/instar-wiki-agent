@@ -5,39 +5,67 @@ searching the official [INSTAR Wiki](https://wiki.instar.com) (English or
 German) and replying in the language of the question. All model calls run
 locally via [Ollama](https://ollama.com) — no cloud LLM.
 
-The product is a **Rust/Tauri desktop app** (React UI, hand-rolled ReAct
-engine in `src-tauri`). The original **Python/Streamlit implementation** is
-kept side-by-side as the behavioural reference and the parity harness — see
-[Python reference](#python-reference) and
-[parity](#parity-python-vs-rust-live) below.
+The product is a **Go/Wails desktop app** (React UI, hand-rolled ReAct
+engine in Go, `src/instar-wiki-agent-go`). The original
+**Python/Streamlit implementation** is kept side-by-side as the behavioural
+reference and the parity harness — see [Python reference](#python-reference)
+and [parity, live](#parity-live) below. The **Rust/Tauri track**
+(`src/instar-wiki-agent-rust`) is the earlier full migration — kept for
+reference, A/B, and as the track that shipped the camera & codebase layers
+first — and the Go track was chosen after it (`LangGraph-to-Rust-or-Go.md`,
+`go_migration.md`).
 
-## The app (Rust/Tauri)
+## The app (Go/Wails)
 
 ### Getting started
 
 Requirements:
 
-- Rust toolchain (edition 2024) + Cargo
+- Go 1.22+ with CGO
+- GTK3 + WebKit2GTK 4.1 system libraries (the webview's runtime deps)
 - Node.js 20+
 - [Ollama](https://ollama.com) running locally with the model you want
   (default `qwen3.8:latest`)
 - Outbound HTTPS to `wiki.instar.com` and `search.instar.wiki`
 
+On a network where `proxy.golang.org` is blocked, pin the module proxy
+first (`goproxy.cn`, verified in `go_migration.md` §5):
+
 ```bash
-cd src/instar-wiki-agent-rust
-npm install
-npm run tauri dev      # run the app in dev mode
-npm run tauri build    # release build → src-tauri/target/release/bundle/
+go env -w GOPROXY=https://goproxy.cn,direct
 ```
 
-Configuration (Ollama endpoint, model, sampling) lives in
-`src-tauri/src/core/config.rs`; the defaults are
-`http://localhost:11434/v1` and `qwen3.8:latest`.
+Release build and run:
+
+```bash
+cd src/instar-wiki-agent-go
+npm --prefix frontend install
+npm --prefix frontend run build     # tsc + vite → frontend/dist (embedded)
+go build -tags 'production,webkit2_41' -o build/bin/instar-wiki-agent .
+./build/bin/instar-wiki-agent
+```
+
+Tag gotcha (bites silently): Wails only builds the real app with the
+`production` tag set — a plain `go build` compiles Wails' deliberate no-op
+app stub and **exits 0** ("works", does nothing). `wails.json` pins the
+webkit `build:tags` (`webkit2_41`) and `wails build` adds `production`
+itself; a manual build must carry **both**, as above.
+
+Dev loop: `wails dev`, where the Wails dev-server host guard cooperates
+(`WAILS_DEV_ALLOWED_HOSTS`). On this machine it is pinned off for design
+reasons (`go_migration.md` §2.1 gotcha 2) — the tagged release build above
+is the reliable loop there.
+
+Configuration: the LLM defaults live in `core/config.go`
+(OpenAI-compatible base `http://localhost:11434/v1`, model
+`qwen3.8:latest`, fixed parity sampling constants); a shell-level
+`LLM_BASE_URL` overrides the base URL (the packaged smoke's down case uses
+exactly this).
 
 ### How it works
 
 Every turn drives the same hand-rolled ReAct loop as the Python reference
-(`core/agent.rs`):
+(`core/agent.go`):
 
 1. **Evaluator (once, first)** — a structured-output call decides the
    *language* of the user's query and routes the turn to the matching wiki
@@ -49,36 +77,27 @@ Every turn drives the same hand-rolled ReAct loop as the Python reference
    - `search_instar_wiki(query, limit)` — Elasticsearch search over the wiki.
    - `scrape_wiki_page(url)` — fetch a `wiki.instar.com` page and return its
      visible text.
-The Python reference additionally implements **camera device settings**
+   The Python reference additionally implements **camera device settings**
    ("investigate → propose → approve → verified apply", fully optional —
    see below) and **codebase source search** (two-stage RAG over the
-   annotated object-detection code — stage 1 vector search, stage 2
-   full-function read). Both layers are now fully ported to the Rust engine —
-   Phase 8 (camera) and Phase 9 (codebase) — each closed ✅ in
-   `rust_migration.md` and verified against the Python reference.
+   annotated object-detection code), and the Rust track has both ported
+   (`rust_migration.md`, Phases 8–9); the Go track picks up both next
+   (`go_migration.md`, Phases 8–9).
 3. **Event stream** — the UI consumes a fixed event protocol:
    `status/thinking` first, `status/search` cues, then `token` pieces, and
    **exactly one terminal** last — `done` (whose text is the
    concatenation of all tokens) or `error`. A failed turn never creates an
    assistant message.
 
-One deliberate hardening over the reference: the Rust evaluator retries up
-to 3 attempts with an English fallback, enforcing the tool call via
-`tool_choice: "required"`. When the camera layer was ported to the Python
-side, the evaluator turned out to be the flake source in the first place,
-and harder than temperature could fix: the local model drops the mandatory
-tool call at the chat temperature (1/8 runs vs 8/8 at temperature 0) and,
-with the current qwen build, **reliably answers the language as plain text
-instead of a tool call when a system prompt is present — even at
-temperature 0** (measured 3/3). So the Python reference now uses a
-dedicated zero-temperature evaluator client **and** accepts BOTH answer
-shapes in each of its 3 attempts — a valid tool call, *or* a standalone
-`de`/`en` token in the reply text; the crash is gone and both sides are
-hard the same way (the Rust side's `tool_choice: "required"` makes the
-text shape merely an addition of leniency for Python's looser local
-model).
-(`rust_migration_report.md`, Phase 6, still contains two live recordings of
-the original flake.)
+The evaluator is the parity-hardened shape (ported behaviour, not just
+text): a dedicated zero-temperature client, up to **3 attempts**, accepting
+**BOTH** answer shapes — a valid tool call *or* a standalone `de`/`en`
+token in the reply text, tool call preferred. That combination is what
+kills the local model's flake (it drops the mandatory tool call at chat
+temperature and, with the current qwen build, reliably answers the
+language as plain text instead of a tool call when a system prompt is
+present); two live recordings of the original flake and the fix are in
+`rust_migration_report.md`, Phase 6.
 
 ### The UI
 
@@ -94,39 +113,42 @@ Markdown library):
   on-screen labels — the reply language is decided by the evaluator from
   the question, never from the toggle.
 
-Icons are Material Symbols (Google web font); the dark look is
-`src/theme.css`.
+The i18n strings are ported verbatim from the Python reference's UI
+(`frontend/src/i18n.ts`); the dark look is `frontend/src/theme.css`.
 
 ### Tests
 
 ```bash
-# engine protocol tests (32), incl. the exact event-sequence conversation test
-(cd src/instar-wiki-agent-rust/src-tauri && cargo test --lib)
+# engine protocol tests (49 top-level), incl. the exact
+# event-sequence conversation tests (scripted Ollama double; no network)
+(cd src/instar-wiki-agent-go && go test ./core/... -count=1)
 
 # UI component tests (5), ported 1:1 from tests/test_main.py's scenarios
-(cd src/instar-wiki-agent-rust && npm test)
+(cd src/instar-wiki-agent-go/frontend && npm test)
 
 # strict type-check + production bundle
-(cd src/instar-wiki-agent-rust && npm run build)
+(cd src/instar-wiki-agent-go/frontend && npm run build)
 ```
 
-## Parity (Python vs Rust, live)
+## Parity (live)
 
-The two implementations are run side-by-side on the same fixed questions
-live — same Ollama model, same production wiki. Assertions are
-*structural* (event shape, ordering, terminal, payload, language match,
-≥1 `wiki.instar.com` citation) — not text or speed, because the local
-model is non-deterministic:
+The implementations run side-by-side on the same fixed questions — same
+Ollama model, same production wiki. Assertions are *structural* (event
+shape, ordering, terminal, payload, language match, ≥1 `wiki.instar.com`
+citation) — not text or speed, because the local model is non-deterministic
+(in text *and*, on a slow GPU, in time):
 
 ```bash
-.venv/bin/python tests/ab_parity.py          # EN + DE pairs; fresh transcript
-.venv/bin/python tests/ab_parity.py de       # one pair; appends a labelled re-run
+.venv/bin/python tests/ab_parity.py        # Python vs Rust
+.venv/bin/python tests/ab_parity_go.py     # Python vs Go
+# each takes an optional pair (en | de) — appending a clearly-labelled re-run
 ```
 
 Every run records both full event streams, both answers and the
 cross-checks in `tests/reference_transcripts/`. The latest A/B numbers
 (both sides' terminals, answer lengths, citation counts, timings) are in
-`rust_migration_report.md`, Phase 6.
+`rust_migration_report.md` Phase 6 and `go_migration_report.md` Phase 6,
+respectively.
 
 ## Python reference
 
@@ -284,7 +306,11 @@ for kind, payload in resume_query(thread_id="my-chat", decision="approve",
 ```
 .
 ├── src/
-│   ├── instar-wiki-agent-rust/      the app (Rust/Tauri)
+│   ├── instar-wiki-agent-go/        the app (Go/Wails) — current product
+│   │   ├── frontend/                React UI: App, components/, i18n, theme
+│   │   ├── core/                    engine: evaluator, ReAct loop, llm, tools, events
+│   │   ├── cmd/                     ab_parity A/B driver + console
+│   ├── instar-wiki-agent-rust/      the earlier full migration (Rust/Tauri); camera + codebase layers shipped first there
 │   │   ├── src/                     React UI: App, components/, i18n, theme
 │   │   └── src-tauri/
 │   │       ├── tauri.conf.json      branding, window, bundle config
@@ -303,13 +329,20 @@ for kind, payload in resume_query(thread_id="my-chat", decision="approve",
 │   ├── test_codebase.py             codebase RAG layer + optional camera (offline)
 │   ├── e2e_live.py                  reference live end-to-end check
 │   ├── ab_parity.py                 A/B parity driver (both sides, live)
+│   ├── ab_parity_go.py              A/B parity driver for the Go track (live)
+│   ├── smoke_packaged_go.py         packaged-binary smoke harness (step 24, Go)
 │   └── reference_transcripts/       A/B transcripts (full event streams)
 ├── .streamlit/config.toml           dark theme for the reference UI
-└── rust_migration_report.md         phase-by-phase migration record + A/B numbers
+├── rust_migration_report.md         phase-by-phase migration record + A/B numbers
+├── go_migration_report.md         phase-by-phase record: decisions, incidents, live A/B + smoke numbers
+├── go_migration.md                phase-by-phase plan for the Go track
+└── rust_migration.md              phase-by-phase plan for the Rust track
 ```
 
 ## Docs
 
-- `rust_migration_report.md` — the migration record: design decisions,
-  incidents hit & fixed, deliberate deviations, and the live A/B numbers.
-  Read this before wondering *why* anything is the way it is.
+- `go_migration_report.md` — the Go track record: per-phase design
+  decisions, incidents hit & fixed, deliberate deviations, live A/B and
+  smoke numbers. Read this before wondering *why* anything is the way it is.
+- `rust_migration_report.md` — the Rust track's equivalent (incl. the two
+  live recordings of the original evaluator flake).
