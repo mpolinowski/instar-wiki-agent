@@ -3,7 +3,8 @@
 The Rust app (Phase 9 of ``rust_migration.md``) must not read Chroma's
 internal SQLite + HNSW layout — that format may shift between chromadb
 releases. Instead, Rust consumes ONE self-describing, versioned artifact
-that this script produces from the same index ``build_code_db.py`` writes:
+that this script produces from the same index the ``mcp-server-for-code-vector-ingestion`` server's ``ingest_repository``
+tool writes:
 
     {
       "format": "instar.codeindex",
@@ -44,8 +45,9 @@ Usage::
     python scripts/export_code_index.py            # -> <db_dir>/code_index.json
     python scripts/export_code_index.py --out /tmp/code_index.json
 
-Re-run after ``build_code_db.py`` whenever the assets tree or the embedding
-model changes; the artifact is a build output, like the index itself.
+Re-run after ``ingest_repository`` (same MCP server) whenever the assets
+tree or the embedding model changes; the artifact is a build output, like
+the index itself.
 """
 
 from __future__ import annotations
@@ -117,8 +119,8 @@ def export(settings, out_path: Path) -> dict:
         if vector is None:
             raise codebase.CodebaseError(
                 f"chunk {chunk_id} ({meta.get('source')}) has no stored "
-                "embedding — the index is corrupt; rebuild it with "
-                "scripts/build_code_db.py"
+                "embedding — the index is corrupt; rebuild it with the "
+                "mcp-server-for-code-vector-ingestion ingest_repository tool"
             )
         entries.append({
             "source": meta.get("source", "?"),
@@ -151,7 +153,8 @@ def export(settings, out_path: Path) -> dict:
             raise codebase.CodebaseError(
                 f"chunk vector dimensions are inconsistent "
                 f"({dim} vs {len(vector)}) for {entry['source']}; "
-                "rebuild the index with scripts/build_code_db.py"
+                "rebuild the index with the "
+                "mcp-server-for-code-vector-ingestion ingest_repository tool"
             )
 
     payload = {

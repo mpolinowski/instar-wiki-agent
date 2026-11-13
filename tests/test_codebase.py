@@ -291,8 +291,8 @@ def test_search_code_reports_a_missing_index(tmp_path):
     settings = _fake_settings(tmp_path)
     settings.codebase.db_dir = tmp_path / "nowhere"
 
-    # THEN stage 1 raises an actionable error (build script named):
-    with pytest.raises(codebase.CodebaseError, match="build_code_db.py"):
+    # THEN stage 1 raises an actionable error (MCP server named):
+    with pytest.raises(codebase.CodebaseError, match="mcp-server-for-code-vector-ingestion"):
         codebase.search_code(settings, "anything", k=3)
 
 
@@ -355,4 +355,4 @@ def test_search_codebase_tool_returns_structured_error_without_index(monkeypatch
     # THEN the error text survives as valid JSON for the agent:
     payload = json.loads(raw)
     assert payload["ok"] is False
-    assert "build_code_db.py" in payload["error"]
+    assert "mcp-server-for-code-vector-ingestion" in payload["error"]

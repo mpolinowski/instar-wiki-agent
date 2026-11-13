@@ -4,15 +4,18 @@ This mirrors the wiki search/scrape pattern:
 
 * ``search_code(settings, query, k)`` — stage 1: vector similarity search over
   the chunked, human-annotated source code stored in the local Chroma
-  collection (``db/object_detection``). Cheap and semantic.
+  collection (``db``). Cheap and semantic.
 * ``get_code_context(settings, source, chunk_index)`` — stage 2: the "slow
   but complete" half of the pair. Takes ONE hit's ``source`` + ``chunk_index``,
   resolves the file on disk, and returns the FULL enclosing function/class
   (or a character window fallback) around the matched offset — so the agent
   gets the complete implementation instead of a ~1000-char slice.
 
-The index is created by ``scripts/build_code_db.py`` (Python-only; see
-``rust_migration.md`` Phase 9 for how the Rust app will read it instead).
+The index is created by the ``mcp-server-for-code-vector-ingestion`` MCP
+server: ``annotate_apply`` (docstrings on an ``annotated`` git branch) then
+``ingest_repository`` (chunk + embed into the Chroma collection under
+``db/``). See the README, "Codebase search", and ``rust_migration.md``
+Phase 9 for how the Rust app reads the static artifact instead.
 Failures raise :class:`CodebaseError` with a message written for the agent;
 the tool wrappers in ``agent.py`` convert them into readable error strings.
 """
@@ -80,8 +83,9 @@ def _open_store(settings: Settings) -> Chroma:
     db_dir = Path(settings.codebase.db_dir)
     if not (db_dir / "chroma.sqlite3").is_file():
         raise CodebaseError(
-            f"Codebase index not found at {db_dir}. Build it with "
-            f"`python scripts/build_code_db.py` (needs Ollama with the model "
+            f"Codebase index not found at {db_dir}. Build it with the "
+            "mcp-server-for-code-vector-ingestion tools: annotate_apply(repo) "
+            "then ingest_repository(repo) (needs Ollama with the model "
             f"'{settings.codebase.embedding_model}')."
         )
     return _cached_store(
@@ -222,7 +226,8 @@ def _resolve_hit_settings(
             raise CodebaseError(
                 f"Source file for '{source}' not found on disk (tried "
                 f"{path} and {fallback}). The assets tree may have moved; "
-                "rebuild the index with scripts/build_code_db.py."
+                "re-run ingest_repository(repo) from the "
+                "mcp-server-for-code-vector-ingestion server."
             )
     return path, start_index
 

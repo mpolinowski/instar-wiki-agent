@@ -28,7 +28,7 @@ Optional (sensible defaults):
     LLM_API_KEY                ollama
     CODE_COLLECTION            object_detection
     CODE_EMBEDDING_MODEL       qwen3-embedding:0.6b
-    CODE_DB_DIR                <project root>/db/object_detection
+    CODE_DB_DIR                <project root>/db
     CODE_ASSETS_DIR            <project root>/assets/object-detection
     CODE_EMBEDDING_BASE_URL    <falls back to LLM_BASE_URL>
 """
@@ -193,7 +193,7 @@ class CodebaseConfig(BaseModel):
     """
 
     collection: str = "object_detection"
-    db_dir: Path = _PROJECT_ROOT / "db" / "object_detection"
+    db_dir: Path = _PROJECT_ROOT / "db"
     assets_dir: Path = _PROJECT_ROOT / "assets" / "object-detection"
     embedding_model: str = "qwen3-embedding:0.6b"
     embedding_base_url: str = Field(default="", description="falls back to LLM_BASE_URL")
@@ -256,7 +256,7 @@ def get_settings() -> Settings:
         codebase=CodebaseConfig(
             collection=os.environ.get("CODE_COLLECTION", "object_detection"),
             db_dir=Path(os.environ.get("CODE_DB_DIR")
-                        or _PROJECT_ROOT / "db" / "object_detection"),
+                        or _PROJECT_ROOT / "db"),
             assets_dir=Path(
                 os.environ.get("CODE_ASSETS_DIR")
                 or _PROJECT_ROOT / "assets" / "object-detection"
