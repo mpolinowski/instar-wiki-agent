@@ -18,7 +18,7 @@ wheels/
 wails-2.17.0
 wails-binary
 temp
-db/object_detection
+db/
 assets/object-detection
 
 # A/B live runs: keep the human transcript, ignore the raw per-half logs
