@@ -104,6 +104,10 @@ class model_schema(BaseModel):
 class graph_schema(AgentState):
     query: str
     language: Literal["German language", "English language"]
+    # The server-resolved wiki language pair, derived from ``language`` in
+    # the evaluator node (never chosen by the LLM). Surfaced on terminal
+    # approval payloads so the UI can pair-suffix its chrome.
+    pair: Literal["EN", "DE"]
     wiki_base: str
     wiki_api: str
     # A validated camera plan awaiting human review (set by tool_node).
@@ -688,6 +692,7 @@ def evaluator_node(state: graph_schema) -> dict[str, Any]:
     # Return a PARTIAL state update; LangGraph merges it into the shared state.
     return {
         "language": evaluation.language,
+        "pair": "DE" if evaluation.language == "German language" else "EN",
         "wiki_base": wiki_base,
         "wiki_api": wiki_api,
     }
@@ -723,6 +728,8 @@ def approval_node(state: graph_schema) -> dict[str, Any]:
         "plan_id": plan_id,
         "changes": changes,
         "expires_in_seconds": settings.max_plan_age_seconds,
+        # Last key, mirroring Go's struct field order (pair is appended last).
+        "pair": state.get("pair"),
     })
 
     if not isinstance(decision, dict):

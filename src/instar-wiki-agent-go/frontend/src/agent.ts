@@ -12,13 +12,16 @@
 import {EventsOn} from "../wailsjs/runtime/runtime";
 import {OpenURL, StreamQuery} from "../wailsjs/go/main/App";
 
-/** The frozen wire event (Go core.AgentEvent — 1:1). */
+/** The frozen wire event (Go core.AgentEvent — 1:1).
+ *  pair: server-resolved wiki language pair ("EN"/"DE"), present on the
+ *  terminal events it was set on (omitempty ⇒ optional on every member).
+ */
 export type AgentEvent =
     | {kind: "status"; code: "thinking" | "search" | "executing" | "rejecting"}
     | {kind: "token"; text: string}
-    | {kind: "done"; text: string}
-    | {kind: "approval"; plan_id: string; changes: unknown[]; expires_in_seconds: number}
-    | {kind: "error"; text: string};
+    | {kind: "done"; text: string; pair?: string}
+    | {kind: "approval"; plan_id: string; changes: unknown[]; expires_in_seconds: number; pair?: string}
+    | {kind: "error"; text: string; pair?: string};
 
 /** Event name the Go shell emits on (Go core.EventName). */
 export const EVENT_NAME = "wiki-agent/event";

@@ -69,8 +69,17 @@ func (a *Agent) RunStream(ctx context.Context, query string, emit func(AgentEven
 
 	language, wikiBase, wikiAPI, err := a.runEvaluator(ctx, query)
 	if err != nil {
+		// pair is unknowable here — the evaluator that resolves it just
+		// failed — so this error event carries no pair (deliberate; the
+		// evaluator success path below is the only one that sets it).
 		emit(ErrorEvent(err.Error()))
 		return nil
+	}
+	// pair follows the language decision — resolved once per run at the
+	// evaluator boundary, never chosen by the LLM.
+	pair := "EN"
+	if language == LanguageGerman {
+		pair = "DE"
 	}
 	prompt := a.SystemPrompt(language)
 	search := NewSearchTool(wikiAPI, wikiBase) // per-run, from the decision (§4.4)
@@ -94,7 +103,9 @@ func (a *Agent) RunStream(ctx context.Context, query string, emit func(AgentEven
 			}
 		})
 		if streamErr != nil {
-			emit(ErrorEvent(streamErr.Error()))
+			// Pair IS known at this point (the evaluator succeeded, the model
+			// stream failed) — surface it so the UI can pair-suffix the error.
+			emit(AgentEvent{Kind: EventError, Text: streamErr.Error(), Pair: pair})
 			return nil
 		}
 
@@ -115,7 +126,7 @@ func (a *Agent) RunStream(ctx context.Context, query string, emit func(AgentEven
 		}
 	}
 
-	emit(DoneEvent(full))
+	emit(AgentEvent{Kind: EventDone, Text: full, Pair: pair})
 	return nil
 }
 

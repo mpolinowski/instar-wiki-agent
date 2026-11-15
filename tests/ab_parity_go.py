@@ -56,6 +56,7 @@ import re
 import subprocess
 import sys
 import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -110,7 +111,14 @@ def run_python(question: str) -> SideResult:
     events: list[dict] = []
     t0 = time.monotonic()
     try:
-        for kind, payload in stream_query(question):
+        # Fresh thread per attempt: without this, every attempt in one harness
+        # run stacks onto the shared fallback thread ("instar-wiki-agent") and
+        # the LangGraph checkpointer replays the previous attempt's full
+        # conversation (question, tool calls, wiki results) into the next one.
+        # A DE attempt inheriting an EN Q&A makes the model answer directly.
+        # Go is immune — each attempt is a fresh process — so a per-attempt
+        # thread id keeps both sides semantically equal.
+        for kind, payload in stream_query(question, thread_id=str(uuid.uuid4())):
             if kind == "status":  # wire form: {"type":"status","code":…}
                 events.append({"type": "status", "code": payload})
             else:  # token / done / error all carry the text payload

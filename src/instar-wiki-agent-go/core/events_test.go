@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"testing"
 )
@@ -62,6 +63,55 @@ func TestApprovalEventWireShape(t *testing.T) {
 	for _, key := range []string{"text", "code"} {
 		if _, present := m[key]; present {
 			t.Errorf("unexpected key %q on approval event: %s", key, got)
+		}
+	}
+}
+
+func TestPairWireShape(t *testing.T) {
+	// pair is the LAST key (struct field order) and omitted when unset.
+	cases := []struct {
+		name string
+		ev   AgentEvent
+		want string
+	}{
+		{
+			"done with DE pair",
+			AgentEvent{Kind: EventDone, Text: "fertig", Pair: "DE"},
+			`{"kind":"done","text":"fertig","pair":"DE"}`,
+		},
+		{
+			"error with EN pair",
+			AgentEvent{Kind: EventError, Text: "stream broke", Pair: "EN"},
+			`{"kind":"error","text":"stream broke","pair":"EN"}`,
+		},
+		{
+			"approval keeps pair last",
+			AgentEvent{Kind: EventApproval, PlanID: "p123", ExpiresInSeconds: 600, Pair: "DE"},
+			`{"kind":"approval","plan_id":"p123","expires_in_seconds":600,"pair":"DE"}`,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := json.Marshal(c.ev)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			if string(got) != c.want {
+				t.Fatalf("wire shape drift:\n got: %s\nwant: %s", got, c.want)
+			}
+		})
+	}
+
+	// The no-pair events stay byte-identical (omitempty) — TestEventWireShapes
+	// already pins those exact strings; this guards the reverse: a set pair
+	// must not leak into events that don't carry one.
+	for _, ev := range []AgentEvent{StatusEvent("thinking"), TokenEvent("t")} {
+		got, err := json.Marshal(ev)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		if bytes.Contains(got, []byte(`pair`)) {
+			t.Errorf("pair leaked onto a pair-less event: %s", got)
 		}
 	}
 }

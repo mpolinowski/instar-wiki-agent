@@ -63,6 +63,7 @@ _APPROVAL_PAYLOAD = {
         {"command_id": "mdattr", "key": "1", "params": {"enable": "1", "s": "85"}},
     ],
     "expires_in_seconds": 600,
+    "pair": "EN",
 }
 
 _RESUME_TEXT_APPROVE = "Area 1 is now enabled and the write has been verified."

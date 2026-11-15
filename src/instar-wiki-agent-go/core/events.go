@@ -42,6 +42,12 @@ type AgentEvent struct {
 	PlanID           string          `json:"plan_id,omitempty"`
 	Changes          json.RawMessage `json:"changes,omitempty"`
 	ExpiresInSeconds int             `json:"expires_in_seconds,omitempty"`
+
+	// The server-resolved wiki language pair ("EN"/"DE") that decided this
+	// turn. Declared LAST: Go marshals structs in field order, so "pair" is
+	// the last JSON key. omitempty keeps current pair-less events byte-identical
+	// on the wire (the pins in events_test.go depend on that).
+	Pair string `json:"pair,omitempty"`
 }
 
 // IsTerminal reports whether this event ends the turn (done, approval, error).
