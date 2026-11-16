@@ -816,3 +816,72 @@ next session resumes from a file, not from memory.*
   resolved the only honest way: follow the pinned bytes, document the
   deviation. Step 2 is the first one where the running app actually talks
   to the camera.
+
+### Steps 2–7 — remaining scope (verified inventory, 2026-11-16)
+
+*Not step entries — Steps 2–7 of the plan (`go_migration.md` L903–L1034) are
+**not done**. The entry above records what Step 1 delivered. This block is
+the state of the code at `2077269` (clean tree), read, not remembered, so the
+next session resumes from a file: what exists, what is missing, where.*
+
+**Present in the tree — built by Step 1, wired to nothing**
+
+- Command & device layer, unit-tested and unreachable from the running app:
+  `ValidateChanges`, `FormatChangeLines`, `NewPlanID`, `CommandReference()`
+  (core/commands.go:869), `ParseFlat` / `ParseGroup`, `DeviceRequest`,
+  `BuildWrite`, and the write path itself — `ExecutePlan`
+  (core/camera.go:284). Correction to Step 1's "deliberate dead code" line:
+  its *primitives* are tested; `ExecutePlan` itself has no direct test yet —
+  the first coverage arrives with Step 6's invariant suite.
+- `NoCameraMessage` guard (core/camera.go:144): present, never triggered.
+- `CameraSystemRules` (core/config.go:76): present verbatim, never appended
+  to any prompt.
+- Wire contract fully declared, never emitted: `EventApproval`
+  (core/events.go:15), the approval field block (core/events.go:41–44), the
+  `ApprovalEvent` constructor (core/events.go:73), and
+  `StatusExecuting` / `StatusRejecting` (core/events.go:25–26).
+- The engine's terminal fold already *handles* approval: `collect()`
+  (core/agent.go:254) ends the run on `EventApproval` and returns
+  `ApprovalPending` (core/agent.go:276–279, :296–298). When the tools land,
+  the fold is already right.
+- Frontend groundwork: the full `AgentEvent` wire types including `approval`,
+  `executing` / `rejecting`, `pair?` (frontend/src/agent.ts:20–24) and all
+  eight approval strings verbatim EN+DE (frontend/src/i18n.ts, key block
+  L20–28, EN values L53–60, DE block around L88).
+
+**Per-step state**
+
+- **Step 2 — `investigate_device` (read-only): absent.** `dispatch`
+  (core/agent.go:202) knows only `search_instar_wiki` / `scrape_wiki_page`;
+  the tool list (core/agent.go:86) exposes just those two; `SystemPrompt`
+  (core/agent.go:52–57) is base + language line — `CameraSystemRules` and
+  `CommandReference()` are never concatenated. `investigateDevice` does not
+  exist. `app.go::StreamQuery` (app.go:95) does not load per-call config.
+- **Step 3 — `propose_device_changes` + approval pause: absent.**
+  `proposeDeviceChanges` does not exist; `core/approvals.go` (park/take/peek)
+  does not exist; nothing pauses the loop or emits `EventApproval` — the
+  fold above is the only ready piece.
+- **Step 4 — `ResolveApproval` + server-side gates: absent.** app.go binds
+  `startup` (:55), `shutdown` (:62), `StopQuery` (:77), `StreamQuery` (:95),
+  `OpenURL` (:139) — that is the whole list. No resume path; the single-run
+  guard knows nothing about parked runs.
+- **Step 5 — `ApprovalPanel` + composer lock: groundwork only.** `App.tsx`
+  L148–153 is a stopgap — on `approval` it sets the `approval_ready` cue and
+  leaves the turn resting. No `ApprovalPanel` component, no
+  `approvalFormat.ts`, no composer lock. Of the step's five surfaces
+  (panel, formatter, strings, wire types, lock) the strings and wire types
+  already exist; the panel, formatter and lock are what's left.
+- **Step 6 — invariant suite (httptest camera + scripted LLM): absent.** No
+  camera test file in core/ (only `commands_test.go` / `settings_test.go`);
+  no httptest fixture; the zero-writes-before / single-write-after
+  invariants have nothing to exercise yet — that includes the first direct
+  `ExecutePlan` coverage flagged above.
+- **Step 7 — Close + live check: deferred by design.** No camera is
+  reachable from this box, so per the plan's own fallback
+  (`go_migration.md` L1027–L1029) the Step-6 httptest suite is the exit
+  criterion and the live check stands as a recorded deferral. The Phase 8
+  lines of the §9 checklist stay deliberately unticked.
+
+**Where to resume:** Step 2 is the first missing piece, and everything it
+depends on — registry, settings, wire events, prompt segments, the terminal
+fold — is already in the tree and tested.
