@@ -379,6 +379,142 @@ func scrapeTargetAllowed(hosts []string, raw string) bool {
 	return u.User == nil
 }
 
+// --- compact dumps: json.dumps(payload, ensure_ascii=...) for tool outputs ---
+//
+// The camera tool returns the EXACT bytes Python's json.dumps emits, and
+// key ORDER is part of that contract (Python dicts are insertion-ordered,
+// Go maps are not). jsonObject is the ordered object; dumpsCompact is the
+// serializer. Never use encoding/json's map marshalling here — it both
+// reorders keys and escapes non-ASCII via \uXXXX even in ensure_ascii=False
+// mode, and it does not escape 0x7f at all.
+//
+// Escape rules, pinned against the live C-accelerated json module
+// (python 3.13, this repo's .venv, 2026-11):
+//   - always: \" \\ \b \f \n \r \t, other C0 control chars as \u00XX,
+//     lowercase hex
+//   - ensure_ascii=True  (default): 0x7f escaped as \u007f, all other
+//     non-ASCII as \uXXXX (astral plane as surrogate pairs)
+//   - ensure_ascii=False: 0x7f and all non-ASCII written raw
+//   - separators ", " and ": " (json.dumps defaults, not the compact ones)
+//   - true / false / null literals
+
+// jsonField is one ordered key/value pair of a Python dict.
+type jsonField struct {
+	key string
+	val any
+}
+
+// jsonObject preserves insertion order.
+type jsonObject []jsonField
+
+// dumpsCompact serializes a camera-tool payload exactly like
+// json.dumps(value, ensure_ascii=ascii) with the default separators.
+func dumpsCompact(v any, ascii bool) string {
+	var b strings.Builder
+	writeJSONValue(&b, v, ascii)
+	return b.String()
+}
+
+func writeJSONValue(b *strings.Builder, v any, ascii bool) {
+	switch t := v.(type) {
+	case nil:
+		b.WriteString("null")
+	case bool:
+		if t {
+			b.WriteString("true")
+		} else {
+			b.WriteString("false")
+		}
+	case string:
+		writeJSONString(b, t, ascii)
+	case int:
+		b.WriteString(strconv.Itoa(t))
+	case int64:
+		b.WriteString(strconv.FormatInt(t, 10))
+	case float64:
+		writePyFloat(b, t)
+	case jsonObject:
+		b.WriteByte('{')
+		for i, f := range t {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			writeJSONString(b, f.key, ascii)
+			b.WriteString(": ")
+			writeJSONValue(b, f.val, ascii)
+		}
+		b.WriteByte('}')
+	case []any:
+		b.WriteByte('[')
+		for i, e := range t {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			writeJSONValue(b, e, ascii)
+		}
+		b.WriteByte(']')
+	default:
+		// Unreachable for the known payload shapes; stay deterministic
+		// rather than panic deep inside a tool call.
+		b.WriteString("null")
+	}
+}
+
+// writePyFloat mirrors Python's repr() (the format json.dumps delegates to
+// for floats): 1.0 renders "1.0", 1e+20 renders "1e+20".
+func writePyFloat(b *strings.Builder, f float64) {
+	if f == math.Trunc(f) && math.Abs(f) < 1e16 && !math.IsInf(f, 0) && !math.IsNaN(f) {
+		b.WriteString(strconv.FormatFloat(f, 'f', -1, 64) + ".0")
+		return
+	}
+	b.WriteString(strconv.FormatFloat(f, 'g', -1, 64))
+}
+
+func writeJSONString(b *strings.Builder, s string, ascii bool) {
+	b.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '"':
+			b.WriteString(`\"`)
+		case r == '\\':
+			b.WriteString(`\\`)
+		case r == 0x08:
+			b.WriteString(`\b`)
+		case r == 0x0c:
+			b.WriteString(`\f`)
+		case r == 0x0a:
+			b.WriteString(`\n`)
+		case r == 0x0d:
+			b.WriteString(`\r`)
+		case r == 0x09:
+			b.WriteString(`\t`)
+		case r < 0x20: // remaining C0 control: \u00XX, lowercase hex
+			b.WriteString(fmt.Sprintf(`\u%04x`, r))
+		case r < 0x7f:
+			b.WriteRune(r)
+		case r == 0x7f:
+			if ascii {
+				b.WriteString(`\u007f`)
+			} else {
+				b.WriteRune(r) // json.dumps keeps DEL raw in this mode
+			}
+		case ascii:
+			if r <= 0xffff {
+				b.WriteString(fmt.Sprintf(`\u%04x`, r))
+			} else {
+				// Astral plane: UTF-16 surrogate pair, both \uXXXX lowercase.
+				v := r - 0x10000
+				hi := 0xd800 + (v>>10)&0x3ff
+				lo := 0xdc00 + v&0x3ff
+				b.WriteString(fmt.Sprintf(`\u%04x\u%04x`, hi, lo))
+			}
+		default: // ensure_ascii=False, non-ASCII: raw
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+}
+
 // Schema is the model-visible tool schema, byte-exact with the Python
 // tool's (verbatim docstring, url only).
 func (ScrapeTool) Schema() map[string]any {

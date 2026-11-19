@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 
@@ -36,16 +35,27 @@ type App struct {
 
 // NewApp creates the app. The engine carries both language pairs; the
 // per-run pair is the evaluator's decision (single source of truth, §4.4).
+//
+// Phase 8 (step 2): the LLM endpoint/model and the camera Settings are NOT
+// taken here. The shell loads a FRESH Settings per StreamQuery call and applies
+// them (spec §Step 2 — config is per-call, never a boot-time snapshot). A
+// placeholder LLM is installed so the engine is never nil; StreamQuery
+// overrides it with the loaded values.
 func NewApp() *App {
-	base := core.DefaultBaseURL
-	if v := os.Getenv("LLM_BASE_URL"); v != "" {
-		// Shell-level override (key name per .env.example) so the Phase 4
-		// smoke can point the app at a dead endpoint without touching the
-		// real Ollama. Phase 8's typed Settings supersede this.
-		base = v
-	}
 	return &App{
-		agent: core.NewAgent(core.NewLlmClient(base, core.DefaultAPIKey)),
+		agent: core.NewAgent(core.NewLlmClient(core.DefaultBaseURL, core.DefaultAPIKey)),
+	}
+}
+
+// applySettings wires a freshly loaded Settings into the engine for the run
+// that just claimed the slot (Phase 8, spec §Step 2): the camera + response
+// length for investigateDevice, and the LLM endpoint + model. A valid
+// Settings always carries a non-empty LLM BaseURL (it is a required env var),
+// so the guard is a safety net, not a live path.
+func (a *App) applySettings(s *core.Settings) {
+	a.agent.Settings = s
+	if s.LLM.BaseURL != "" {
+		a.agent.LLM = core.NewLlmClientWithModel(s.LLM.BaseURL, s.LLM.APIKey, s.LLM.Model)
 	}
 }
 
@@ -109,6 +119,30 @@ func (a *App) StreamQuery(query string) error {
 	a.runCtx = runCtx
 	a.cancel = cancel
 	a.mu.Unlock()
+
+	// Phase 8 (spec §Step 2): load a FRESH Settings for this run and wire them
+	// into the engine — camera + response length for investigateDevice, and
+	// the LLM endpoint + model. Loading happens WHILE THIS CALLER HOLDS THE
+	// SLOT, so a concurrent call can never observe a half-applied engine and an
+	// in-flight run is never touched. A broken .env fails here with Python's
+	// verbatim get_settings() message — never a silent default. The run never
+	// starts, so we release the slot we just claimed; we ARE the claimer and
+	// the run's goroutine has not started, so synchronous release is safe.
+	s, cfgErr := core.LoadSettings()
+	if cfgErr != nil {
+		var ce *core.ConfigError
+		if errors.As(cfgErr, &ce) {
+			cfgErr = errors.New(ce.Message)
+		}
+		cancel()
+		a.mu.Lock()
+		if a.runCtx == runCtx { // only this claim releases its own slot
+			a.runCtx, a.cancel = nil, nil
+		}
+		a.mu.Unlock()
+		return cfgErr
+	}
+	a.applySettings(s)
 
 	// The emit callback is the ONLY channel from engine to UI — never a
 	// return value (design rule 3).

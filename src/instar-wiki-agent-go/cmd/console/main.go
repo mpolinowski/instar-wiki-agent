@@ -6,13 +6,17 @@
 //	go run ./cmd/console "How do I configure MQTT?"
 //	go run ./cmd/console "Wie richte ich MQTT ein?"
 //
-// WIKI_LLM_BASE / WIKI_LLM_API_KEY override the endpoint (defaults to the
-// local Ollama). The wiki search/scrape endpoints stay the production
-// ones — the harness exercises the real tool paths.
+// The LLM endpoint / model and the camera come from a FRESH Settings load
+// (Phase 8, spec §Step 2) — LLM_BASE_URL / LLM_API_KEY / LLM_MODEL are the
+// knobs, exactly as on the Python side. A broken .env fails with Python's
+// verbatim get_settings() message; we never fall back to a silent default.
+// The wiki search/scrape endpoints stay the production ones — the harness
+// exercises the real tool paths.
 package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -26,15 +30,26 @@ func main() {
 	if len(os.Args) > 1 {
 		query = strings.Join(os.Args[1:], " ")
 	}
-	base := firstNonEmpty(os.Getenv("WIKI_LLM_BASE"), core.DefaultBaseURL)
-	key := firstNonEmpty(os.Getenv("WIKI_LLM_API_KEY"), core.DefaultAPIKey)
+	// Phase 8 (spec §Step 2): a FRESH Settings per run — the LLM endpoint /
+	// model and the camera come from here. A broken .env fails with Python's
+	// verbatim get_settings() message; we never fall back to a silent default.
+	s, err := core.LoadSettings()
+	if err != nil {
+		var ce *core.ConfigError
+		if errors.As(err, &ce) {
+			err = errors.New(ce.Message)
+		}
+		fmt.Fprintf(os.Stderr, "console: %v\n", err)
+		os.Exit(1)
+	}
 
-	fmt.Printf("query: %q\nllm:   %s (model %s)\n\n", query, base, core.DefaultModel)
+	fmt.Printf("query: %q\nllm:   %s (model %s)\n\n", query, s.LLM.BaseURL, s.LLM.Model)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	agent := core.NewAgent(core.NewLlmClient(base, key))
+	agent := core.NewAgent(core.NewLlmClientWithModel(s.LLM.BaseURL, s.LLM.APIKey, s.LLM.Model))
+	agent.Settings = s
 	agent.RunStream(ctx, query, func(e core.AgentEvent) {
 		switch e.Kind {
 		case core.EventStatus:
@@ -50,13 +65,4 @@ func main() {
 		}
 	})
 	fmt.Println("\n=== end of event log ===")
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }

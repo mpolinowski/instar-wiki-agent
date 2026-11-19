@@ -22,15 +22,19 @@
 //
 //	ab_parity "<question>"
 //
-// LLM_BASE_URL / WIKI_LLM_BASE override the endpoint (default: local Ollama);
-// LLM_API_KEY / WIKI_LLM_API_KEY override the dummy key. The wiki
-// search/scrape endpoints stay the production ones — the harness exercises the
-// real tool paths.
+// The LLM endpoint / model and the camera come from a FRESH Settings load
+// (Phase 8, spec §Step 2) — LoadSettings reads .env then the environment, so
+// LLM_BASE_URL / LLM_API_KEY / INSTAR_DEVICE_* are the knobs, exactly as on the
+// Python side. A broken .env fails with Python's verbatim get_settings()
+// message; we never fall back to a silent default. The wiki search/scrape
+// endpoints stay the production ones — the harness exercises the real tool
+// paths.
 package main
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -73,10 +77,23 @@ func main() {
 		os.Exit(2)
 	}
 
-	base := firstNonEmpty(os.Getenv("LLM_BASE_URL"), os.Getenv("WIKI_LLM_BASE"), core.DefaultBaseURL)
-	key := firstNonEmpty(os.Getenv("LLM_API_KEY"), os.Getenv("WIKI_LLM_API_KEY"), core.DefaultAPIKey)
-
-	agent := core.NewAgent(core.NewLlmClient(base, key))
+	// Phase 8 (spec §Step 2): a FRESH Settings per run — LLM endpoint / model
+	// and camera come from here, not from ad-hoc env reads. A broken .env fails
+	// with Python's verbatim get_settings() message; we never fall back to a
+	// silent default. The harness grades on the TERMINAL event, so a config
+	// failure is reported as one (an error event on stdout) + a non-zero exit.
+	s, err := core.LoadSettings()
+	if err != nil {
+		var ce *core.ConfigError
+		if errors.As(err, &ce) {
+			err = errors.New(ce.Message)
+		}
+		fmt.Fprintf(os.Stderr, "ab_parity: %v\n", err)
+		fmt.Fprintln(os.Stdout, `{"type":"error","text":"config error"}`)
+		os.Exit(1)
+	}
+	agent := core.NewAgent(core.NewLlmClientWithModel(s.LLM.BaseURL, s.LLM.APIKey, s.LLM.Model))
+	agent.Settings = s
 
 	terminal := "" // "" | "done" | "error" | "approval"
 	emitFn := func(e core.AgentEvent) {
@@ -102,13 +119,4 @@ func main() {
 	}
 	fmt.Fprintf(os.Stderr, "ab_parity: terminal event was %q (expected done)\n", terminal)
 	os.Exit(1)
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }

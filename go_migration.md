@@ -935,6 +935,52 @@ byte-exact with Python's `_system_prompt` (only the language line differs)
 Known state: `investigate_device` is callable from the model and reads; it
 has **no write path**, so it physically cannot mutate the camera.
 
+— **Done (2026-11-20) ✅** `investigateDevice` in `core/agent.go` (the five
+branches in exact Python order — unknown id **first** listing the 20 sorted
+ids, then `NO_CAMERA_MESSAGE`, then read failure, group, flat — with
+byte-pinned error texts, `InvestigateSchema()` exposing `command_id` only,
+`sortedInvestigateGroups` digit-as-integer order, dispatch branch + the
+missing-argument message); `dumpsCompact` in `core/tools.go` (both
+`ensure_ascii` modes byte-pinned, surrogate-pair escape + DEL + float-repr
+verified against `json.dumps` in the repo venv); the `ReadCommand` read path
+in `core/camera.go` (exact error strings); per-call `LoadSettings()` in
+`app.go::StreamQuery` (slot held) and both cmd drivers — a broken `.env`
+fails with the verbatim `*ConfigError` before the run, never a silent
+default; `SystemPrompt` full assembly
+(`BASE + language + CameraSystemRules + CommandReference()`). 12 new
+top-level tests: `core/investigate_test.go` (12 tests, 291 lines — 10
+`TestInvestigateDevice*` byte-pinned against `agent.py` L384–426 with the
+`fakeCamera` httptest wire fixture, + `TestDumpsCompactFloatParity` /
+`TestDumpsCompactEscapeModes`) + the prompt golden pins
+(`engine_test.go::fullSystemPrompt`, `parity_test.go` `camera_rules` /
+`base_prompt` / `investigate_schema`). Gate (2026-11-20, re-run at close,
+not assumed): `go test ./core/...` ok 7.6 s (incl. live-venv
+`TestPythonParity`); `uv run pytest tests/test_main.py -q` 8 passed;
+`~/go/bin/wails build` exit 0; camera-less boot from a marker-less
+directory — the model called `investigate_device`, got `NO_CAMERA_MESSAGE`
+verbatim, terminal `done`, no config error; live A/B
+`uv run python tests/ab_parity_go.py` → **A/B PARITY PASS (EN, DE)**
+(transcript `tests/reference_transcripts/ab_go_2026-11-20.txt`).
+Documented deviations: (1) missing **or non-string** `command_id` →
+exactly `"Tool call failed: missing 'command_id' argument"` — Python
+surfaces its own pydantic failure text at that spot, we surface one stable
+model-readable message (pinned); (2) `isAllDigits` is ASCII-only where
+Python's `str.isdigit()` also accepts Unicode digits (`3`, `²`) — no camera
+group key is a Unicode digit, divergence reachable only by hypothetical
+input; (3) per-call fresh `LoadSettings()` vs Python's process-level
+`lru_cache`'d `get_settings()` — stricter (config edits take effect without
+a restart; message bytes identical); (4) the `investigate_device` schema is
+compared semantically via `canon()` (sorted-key JSON round-trip) in
+`TestPythonParity`, not byte-compared — structurally identical OpenAI tool
+shapes; (5) branch-3 texts are `str(exc)` parity — `HTTPError` renders
+`HTTP Error 401: Unauthorized`, transport failures
+`device request failed: …` — byte-pinned, documented as parity, not
+deviation. Verified parity, not deviations: the surrogate-pair escape
+(`𝄞` → `\ud834\udd1e`), DEL raw only under `ensure_ascii=False`,
+`json.dumps(-0.0)` (the Go sign-bit path is unreachable for literals and no
+float ever reaches the live payload), flat duplicate keys (first position,
+last value), and `response="200"` passing the guard.
+
 #### Step 3 — `propose_device_changes` + approval pause
 
 - `core/agent.go`: the second camera branch —

@@ -186,6 +186,24 @@ func newEngineAgent(t *testing.T, s *scriptedLLM) *Agent {
 
 // ---- fixtures (Python-generated; see header) ----
 
+// investigateSchemaDesc — the EXACT model-visible description of
+// investigate_device, generated from the live Python convert_to_openai_tool
+// output (Phase 8, step 2 — the pin proves the Go schema carries it intact).
+const investigateSchemaDesc = "Read the current value of one camera setting (read-only, safe).\n" +
+	"\n" +
+	"``command_id`` must be one of the command ids listed in the system\n" +
+	"prompt. Group-scoped commands (mdattr, coverattr, sdaction, ftpaction,\n" +
+	"scheduleex) are returned per group; flat commands return their fields.\n" +
+	"This tool can never change a setting."
+
+// fullSystemPrompt — the EXACT per-language system prompt (parity:
+// agent.py::_system_prompt, Phase 8 step 2):
+//   BASE + " Always answer in {language}.\n" + CAMERA_SYSTEM_RULES + "\n"
+//   + command ids reference.
+func fullSystemPrompt(lang string) string {
+	return BaseSystemPrompt + " Always answer in " + lang + ".\n" + CameraSystemRules + "\n" + CommandReference()
+}
+
 const e = `{"id": "chatcmpl-e1", "object": "chat.completion", "created": 1, "model": "qwen3.8:latest", "choices": [{"index": 0, "message": {"role": "assistant", "content": null, "tool_calls": [{"id": "call_ev1", "type": "function", "function": {"name": "model_schema", "arguments": "{\"language\": \"English language\", \"wiki_base\": \"https://wiki.instar.com/en\", \"wiki_api\": \"https://search.instar.wiki/wiki_en/_search\"}"}}]}, "finish_reason": "tool_calls"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}`
 
 const ede = `{"id": "chatcmpl-e1", "object": "chat.completion", "created": 1, "model": "qwen3.8:latest", "choices": [{"index": 0, "message": {"role": "assistant", "content": null, "tool_calls": [{"id": "call_ev1", "type": "function", "function": {"name": "model_schema", "arguments": "{\"language\": \"German language\", \"wiki_base\": \"https://wiki.instar.com/de\", \"wiki_api\": \"https://search.instar.wiki/wiki_de/_search\"}"}}]}, "finish_reason": "tool_calls"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}`
@@ -327,14 +345,22 @@ func TestEngine_DirectAnswer_WireAndEventParity(t *testing.T) {
 		t.Errorf("agent stream = %v, want true", got)
 	}
 	atools, _ := c1["tools"].([]any)
-	if len(atools) != 2 {
-		t.Fatalf("agent tools len = %d, want 2 (search then scrape)", len(atools))
+	if len(atools) != 3 {
+		t.Fatalf("agent tools len = %d, want 3 (search, scrape, investigate)", len(atools))
 	}
 	if got := dig(t, c1, "tools", 0, "function", "name"); got != "search_instar_wiki" {
 		t.Errorf("agent tool[0] = %v", got)
 	}
 	if got := dig(t, c1, "tools", 1, "function", "name"); got != "scrape_wiki_page" {
 		t.Errorf("agent tool[1] = %v", got)
+	}
+	if got := dig(t, c1, "tools", 2, "function", "name"); got != "investigate_device" {
+		t.Errorf("agent tool[2] = %v", got)
+	}
+	// The investigate_device description is model-visible contract text — pin
+	// its exact wording (parity: convert_to_openai_tool output).
+	if got := dig(t, c1, "tools", 2, "function", "description"); got != investigateSchemaDesc {
+		t.Errorf("investigate description drift:\n got: %v\nwant: %v", got, investigateSchemaDesc)
 	}
 	// The descriptions are model-visible contract text — pin them exactly.
 	wantSearchDesc := "Search the INSTAR camera wiki via the official Elasticsearch API."
@@ -349,7 +375,7 @@ func TestEngine_DirectAnswer_WireAndEventParity(t *testing.T) {
 	if len(amsgs) != 2 {
 		t.Fatalf("agent turn-1 messages len = %d, want 2", len(amsgs))
 	}
-	wantPrompt := BaseSystemPrompt + " Always answer in English.\n"
+	wantPrompt := fullSystemPrompt("English")
 	if got := amsgs[0]["content"]; got != wantPrompt {
 		t.Errorf("system prompt drift:\n got: %q\nwant: %q", got, wantPrompt)
 	}
@@ -673,7 +699,7 @@ func TestEngine_GermanDecision_DerivesDEPairAndPrompt(t *testing.T) {
 	// The system prompt of turn 1 must be the GERMAN variant.
 	c1 := s.wire(t, 1)
 	msgs := wireMessages(t, c1)
-	wantPrompt := BaseSystemPrompt + " Always answer in German.\n"
+	wantPrompt := fullSystemPrompt("German")
 	if got := msgs[0]["content"]; got != wantPrompt {
 		t.Fatalf("German system prompt drift:\n got: %q\nwant: %q", got, wantPrompt)
 	}
@@ -728,7 +754,7 @@ func TestEngine_EvaluatorTextFallback_TooInvalidToolCall(t *testing.T) {
 			t.Fatalf("llm calls = %d, want 2 (one evaluator + one agent turn)", s.callCount)
 		}
 		c1 := s.wire(t, 1)
-		if got := wireMessages(t, c1)[0]["content"]; got != BaseSystemPrompt+" Always answer in German.\n" {
+		if got := wireMessages(t, c1)[0]["content"]; got != fullSystemPrompt("German") {
 			t.Fatalf("system prompt = %q — 'de' text must decide German", got)
 		}
 	})
@@ -750,7 +776,7 @@ func TestEngine_EvaluatorTextFallback_TooInvalidToolCall(t *testing.T) {
 			t.Fatalf("llm calls = %d, want 2 (one evaluator + one agent turn)", s.callCount)
 		}
 		c1 := s.wire(t, 1)
-		if got := wireMessages(t, c1)[0]["content"]; got != BaseSystemPrompt+" Always answer in English.\n" {
+		if got := wireMessages(t, c1)[0]["content"]; got != fullSystemPrompt("English") {
 			t.Fatalf("system prompt = %q — the 'en' text must decide English", got)
 		}
 	})

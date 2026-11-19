@@ -92,6 +92,56 @@ func ParseGroup(body string) map[string]map[string]string {
 	return groups
 }
 
+// parseFlatOrdered — same fold as ParseFlat (first occurrence sets the
+// position, a later duplicate key overwrites the value), but returns an
+// ORDERED object. The camera tool's byte contract includes field order,
+// which is insertion order in Python and random in Go maps.
+func parseFlatOrdered(body string) jsonObject {
+	out := jsonObject{}
+	pos := map[string]int{}
+	for _, m := range flatLineRe.FindAllStringSubmatch(body, -1) {
+		if i, has := pos[m[1]]; has {
+			out[i].val = m[2]
+		} else {
+			pos[m[1]] = len(out)
+			out = append(out, jsonField{key: m[1], val: m[2]})
+		}
+	}
+	return out
+}
+
+// parseGroupOrdered — same fold as ParseGroup (int indices first, then
+// string labels, setdefault semantics), ordered: group keys in first-seen
+// order, each group's fields in first-seen order.
+func parseGroupOrdered(body string) jsonObject {
+	out := jsonObject{}
+	pos := map[string]int{}
+	fieldPos := map[string]map[string]int{}
+	fold := func(regex *regexp.Regexp) {
+		for _, m := range regex.FindAllStringSubmatch(body, -1) {
+			key, field, value := m[2], m[1], m[3]
+			i, has := pos[key]
+			if !has {
+				i = len(out)
+				pos[key] = i
+				fieldPos[key] = map[string]int{}
+				out = append(out, jsonField{key: key, val: jsonObject{}})
+			}
+			group := out[i].val.(jsonObject)
+			if j, hasField := fieldPos[key][field]; hasField {
+				group[j].val = value
+			} else {
+				fieldPos[key][field] = len(group)
+				group = append(group, jsonField{key: field, val: value})
+			}
+			out[i].val = group
+		}
+	}
+	fold(indexOfIntRe)
+	fold(indexOfStrRe)
+	return out
+}
+
 // CurrentState — read the current state of one command, normalized by its
 // scope (parity: current_state).
 //
@@ -178,7 +228,10 @@ func DeviceRequest(s *Settings, path string, params []Param) (string, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("Device returned HTTP %d", resp.StatusCode)
+		// Parity: Python's urlopen raises HTTPError before the
+		// `response.status != 200` check below could ever fire, so the
+		// observable text is str(HTTPError), not the RuntimeError form.
+		return "", fmt.Errorf("HTTP Error %d: %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 	}
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {

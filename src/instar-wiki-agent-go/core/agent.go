@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -25,6 +26,10 @@ type Agent struct {
 	EN     wikiPair
 	DE     wikiPair
 	Scrape ScrapeTool
+	// Settings — per-call runtime settings (Phase 8): nil means "no camera
+	// configured", exactly like a Settings with Device.BaseURL == nil. The
+	// shell loads a FRESH Settings per call before NewAgent, never at boot.
+	Settings *Settings
 }
 
 // NewAgent builds the production engine: both language pairs bound from the
@@ -43,18 +48,189 @@ func NewAgent(llm *LlmClient) *Agent {
 func floatPtr(v float64) *float64 { return &v }
 
 // SystemPrompt assembles the turn's system prompt for the decided language
-// (parity with _system_prompt): BASE + " Always answer in {language}." + the
-// "\n" that precedes the next segment. The CAMERA segment + command
-// reference land in Phase 8 and the CODEBASE_RULES tail in Phase 9 — each
-// with its tools, so the prompt grows with the feature set, exactly as
-// Python's does. parity_test.go pins this prefix byte-exact against the
-// live Python _system_prompt.
+// (parity with _system_prompt):
+//
+//	BASE + " Always answer in {language}.\n"
+//	   + CAMERA_SYSTEM_RULES + "\n"        (Phase 8, step 2 — the camera
+//	                                       rules + allowed-commands list)
+//	   + CODEBASE_RULES                    (Phase 9, when those tools land)
+//
+// No settings are consulted — the camera segment is static text, so a
+// zero-value Agent still assembles the correct Phase 8 prompt.
+// parity_test.go pins this byte-exact against the live Python reference.
 func (a *Agent) SystemPrompt(language string) string {
 	lang := "English"
 	if language == LanguageGerman {
 		lang = "German"
 	}
-	return BaseSystemPrompt + " Always answer in " + lang + ".\n"
+	return BaseSystemPrompt + " Always answer in " + lang + ".\n" +
+		CameraSystemRules + "\n" + CommandReference()
+}
+
+// investigateDevice — read-only camera inspection (parity:
+// agent.py::investigate_device). The device only ever gets a GET of the
+// registry's fixed cmd parameter — this tool cannot change a setting.
+//
+// Byte contract (pinned against the live Python reference):
+//   - branch 1 (unknown id) / 2 (no camera) / 3 (read failed):
+//     json.dumps defaults — ensure_ascii=TRUE, NOT sliced, key order
+//     {"ok", "error"} / {"ok", "error"} / {"ok", "command_id", "error"};
+//   - branch 4 (group) / 5 (flat): ensure_ascii=False, sliced to
+//     settings.MaxResponseLength CODEPOINTS of the dumped string, key order
+//     {"ok", "command_id", "key_field"|"fields", ...};
+//   - group keys sorted the way Python sorts them: non-digit keys first
+//     (alphabetically), then digit keys ascending as integers — so "2"
+//     precedes "10".
+//
+// Documented deviations (see go_migration_report.md, Step 2):
+//   - a missing command_id returns the spec-approved text
+//     "Tool call failed: missing 'command_id' argument" instead of
+//     Python's pydantic ValidationError body;
+//   - group-key sorting checks ASCII digits only; Python's str.isdigit()
+//     accepts Unicode digits (e.g. "²") whose int() then raises — here an
+//     all-ASCII-digit key that does not parse as int is simply
+//     non-numeric, never a failure path.
+func (a *Agent) investigateDevice(args map[string]any) string {
+	commandID, isString := args["command_id"].(string)
+	if !isString {
+		return "Tool call failed: missing 'command_id' argument"
+	}
+	command, known := CommandsByID[commandID]
+	if !known {
+		return dumpsCompact(jsonObject{
+			{key: "ok", val: false},
+			{key: "error", val: "Unknown command id. Available: " +
+				strings.Join(sortedCommandIDs(), ", ")},
+		}, true)
+	}
+	if a.Settings == nil || !a.Settings.Device.Configured() {
+		// Python: `if not settings.device.configured`
+		return dumpsCompact(jsonObject{
+			{key: "ok", val: false},
+			{key: "error", val: NoCameraMessage},
+		}, true)
+	}
+	body, err := ReadCommand(a.Settings, commandID)
+	if err != nil {
+		// Branch 3: the exception string, verbatim, not truncated.
+		return dumpsCompact(jsonObject{
+			{key: "ok", val: false},
+			{key: "command_id", val: commandID},
+			{key: "error", val: err.Error()},
+		}, true)
+	}
+	payload := jsonObject{
+		{key: "ok", val: true},
+		{key: "command_id", val: commandID},
+	}
+	if command.Scope == "group" {
+		payload = append(payload,
+			jsonField{key: "key_field", val: *command.KeyField},
+			jsonField{key: "groups", val: sortedInvestigateGroups(body)},
+		)
+	} else {
+		fields := jsonObject{}
+		for _, f := range parseFlatOrdered(body) {
+			// `cmd`/`response` are protocol lines, not fields of the command.
+			if f.key == "cmd" || f.key == "response" {
+				continue
+			}
+			fields = append(fields, f)
+		}
+		payload = append(payload, jsonField{key: "fields", val: fields})
+	}
+	// ensure_ascii=False, then slice the dumped string by CODEPOINTS.
+	max := DefaultMaxResponseLength
+	if a.Settings != nil && a.Settings.MaxResponseLength > 0 {
+		max = a.Settings.MaxResponseLength
+	}
+	dumped := []rune(dumpsCompact(payload, false))
+	if len(dumped) > max {
+		dumped = dumped[:max]
+	}
+	return string(dumped)
+}
+
+// investigateGroupEntry — one parsed group with its pre-computed
+// Python-style sort key: (isDigit, intValue, keyString).
+type investigateGroupEntry struct {
+	key      string
+	numeric  bool
+	numericV int64
+	fields   jsonObject
+}
+
+// sortedInvestigateGroups — parse_group + Python's exact sort:
+// non-digit keys first (string order), then digit keys ascending as ints
+// (so "2" precedes "10").
+func sortedInvestigateGroups(body string) []any {
+	entries := []investigateGroupEntry{}
+	for _, g := range parseGroupOrdered(body) {
+		e := investigateGroupEntry{key: g.key, fields: g.val.(jsonObject)}
+		if isAllDigits(g.key) {
+			if v, convErr := strconv.ParseInt(g.key, 10, 64); convErr == nil {
+				e.numeric, e.numericV = true, v
+			}
+		}
+		entries = append(entries, e)
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		if entries[i].numeric != entries[j].numeric {
+			return !entries[i].numeric // non-digit keys first
+		}
+		if entries[i].numeric && entries[i].numericV != entries[j].numericV {
+			return entries[i].numericV < entries[j].numericV
+		}
+		return entries[i].key < entries[j].key
+	})
+	groups := make([]any, 0, len(entries))
+	for _, e := range entries {
+		obj := jsonObject{{key: "key", val: e.key}}
+		obj = append(obj, e.fields...) // {"key": k, **fields}
+		groups = append(groups, obj)
+	}
+	return groups
+}
+
+// InvestigateSchema — the model-visible schema, byte-exact with the
+// Python @tool (converted via langchain_core's convert_to_openai_tool,
+// verified in the live .venv).
+func InvestigateSchema() map[string]any {
+	return map[string]any{
+		"type": "function",
+		"function": map[string]any{
+			"name": "investigate_device",
+			"description": "Read the current value of one camera setting (read-only, safe).\n" +
+				"\n" +
+				"``command_id`` must be one of the command ids listed in the system\n" +
+				"prompt. Group-scoped commands (mdattr, coverattr, sdaction, ftpaction,\n" +
+				"scheduleex) are returned per group; flat commands return their fields.\n" +
+				"This tool can never change a setting.",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"command_id": map[string]any{
+						"type": "string",
+					},
+				},
+				"required": []string{"command_id"},
+			},
+		},
+	}
+}
+
+// isAllDigits — non-empty, every rune '0'..'9'. (Python's str.isdigit()
+// is wider; see the divergence note on investigateDevice.)
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // RunStream executes one full turn, emitting AgentEvents in the exact
@@ -83,7 +259,13 @@ func (a *Agent) RunStream(ctx context.Context, query string, emit func(AgentEven
 	}
 	prompt := a.SystemPrompt(language)
 	search := NewSearchTool(wikiAPI, wikiBase) // per-run, from the decision (§4.4)
-	tools := []map[string]any{search.Schema(), a.Scrape.Schema()}
+	// Tool order must match Python's _tools_for (for the tools this build
+	// implements): search, scrape, investigate_device.
+	tools := []map[string]any{
+		search.Schema(),
+		a.Scrape.Schema(),
+		InvestigateSchema(),
+	}
 	messages := []Message{SystemMessage(prompt), UserMessage(query)}
 
 	// The ReAct loop — parity with route_after_agent: tool_calls on the
@@ -217,6 +399,10 @@ func (a *Agent) dispatch(search SearchTool, name, argsRaw string) string {
 			return "Tool call failed: " + runErr.Error()
 		}
 		return out
+	case "investigate_device":
+		// All failure modes are DATA (json payload with ok: false), so
+		// there is no error channel here — exactly like Python's tool.
+		return a.investigateDevice(args)
 	default:
 		return "Tool not found: " + name
 	}

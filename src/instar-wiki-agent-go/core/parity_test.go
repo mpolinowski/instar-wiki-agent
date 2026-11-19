@@ -22,9 +22,11 @@ func TestPythonParity(t *testing.T) {
 		"camera_rules":      CameraSystemRules,
 		"codebase_rules":    CodebaseRules,
 		"evaluator_prompt":  EvaluatorSystemPrompt,
+		"command_reference": CommandReference(),
 		"phase3_prompt_en":  (&Agent{}).SystemPrompt(LanguageEnglish),
 		"search_schema":     SearchTool{}.Schema(),
 		"scrape_schema":     ScrapeTool{}.Schema(),
+		"investigate_schema": InvestigateSchema(),
 		"evaluator_schema":  EvaluatorToolSchema(),
 		"evaluator_failure": EvaluatorExhaustedMessage,
 		"contract_strings": []string{
@@ -84,6 +86,7 @@ import inspect, json, re, sys
 from typing import get_args
 
 import instar_wiki_agent.agent as a
+from instar_wiki_agent import commands as C
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
 exp = json.load(open(sys.argv[1]))
@@ -97,6 +100,10 @@ def check(name, go, py):
 check("BASE_SYSTEM_PROMPT", exp["base_prompt"], a.BASE_SYSTEM_PROMPT)
 check("CAMERA_SYSTEM_RULES", exp["camera_rules"], a.CAMERA_SYSTEM_RULES)
 check("CODEBASE_RULES", exp["codebase_rules"], a.CODEBASE_RULES)
+# The command-id reference now sits INSIDE the agent system prompt (step 2
+# assembly) — pin it byte-exact so no reformatting of the id list can go
+# quiet.
+check("COMMAND_REFERENCE", exp["command_reference"], C.command_reference())
 
 # 2. The evaluator system prompt: literal inside evaluator_node's source —
 #    extract and concatenate the string literals there.
@@ -117,6 +124,8 @@ if canon(convert_to_openai_tool(tool)) != canon(exp["search_schema"]):
     fails.append(("search_instar_wiki schema", json.dumps(exp["search_schema"], sort_keys=True), json.dumps(convert_to_openai_tool(tool), sort_keys=True)))
 if canon(convert_to_openai_tool(a.scrape_wiki_page)) != canon(exp["scrape_schema"]):
     fails.append(("scrape_wiki_page schema", json.dumps(exp["scrape_schema"], sort_keys=True), json.dumps(convert_to_openai_tool(a.scrape_wiki_page), sort_keys=True)))
+if canon(convert_to_openai_tool(a.investigate_device)) != canon(exp["investigate_schema"]):
+    fails.append(("investigate_device schema", json.dumps(exp["investigate_schema"], sort_keys=True), json.dumps(convert_to_openai_tool(a.investigate_device), sort_keys=True)))
 
 # 4. The evaluator's tool schema: the FULL wire shape of what LangChain
 #    sends (convert_to_openai_tool of the model_schema pydantic model) —
@@ -128,9 +137,10 @@ eval_tool = convert_to_openai_tool(a.model_schema)
 if canon(eval_tool) != canon(exp["evaluator_schema"]):
     fails.append(("evaluator tool schema", json.dumps(exp["evaluator_schema"], sort_keys=True), json.dumps(eval_tool, sort_keys=True)))
 
-# 5. Phase-3 prompt invariant: the Go assembly (base + language line + the
-#    trailing "\n") must be an EXACT prefix of Python's _system_prompt —
-#    the camera/command-reference/codebase segments land in Phases 8–9.
+# 5. Step-2 prompt invariant: the Go assembly (base + language line + camera
+#    rules + command reference) must be an EXACT prefix of Python's
+#    _system_prompt — only the trailing CODEBASE_RULES segment (Phase 9) may
+#    follow.
 state = {"query": "how do I set up MQTT?", "language": "English language"}
 full = a._system_prompt(state)
 if not full.startswith(exp["phase3_prompt_en"]):

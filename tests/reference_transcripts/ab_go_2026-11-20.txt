@@ -1,0 +1,3275 @@
+========================================================================
+INSTAR wiki agent — A/B parity transcript (Go track, Phase 6, step 22)
+Date:      2026-11-20
+Sides:     Python stream_query  vs  Go core.RunStream (ab_parity bin)
+Ollama:    http://localhost:11434/v1, model qwen3.8:latest (both sides)
+Search:    https://search.instar.wiki (production, both sides)
+========================================================================
+
+== Q (EN): How do I configure the INSTAR MQTT broker? ==
+
+--- python (129.1 s) — terminal: done ---
+    event stream:
+      1. {"type": "status", "code": "thinking"}
+      2. {"type": "status", "code": "search"}
+      3. {"type": "status", "code": "search"}
+      4. {"type": "status", "code": "search"}
+      5. {"type": "status", "code": "search"}
+      6. {"type": "token", "text": "There"}
+      7. {"type": "token", "text": " are"}
+      8. {"type": "token", "text": " two"}
+      9. {"type": "token", "text": " different"}
+      10. {"type": "token", "text": " situations"}
+      11. {"type": "token", "text": " depending"}
+      12. {"type": "token", "text": " on"}
+      13. {"type": "token", "text": " your"}
+      14. {"type": "token", "text": " camera"}
+      15. {"type": "token", "text": " model"}
+      16. {"type": "token", "text": ","}
+      17. {"type": "token", "text": " so"}
+      18. {"type": "token", "text": " let"}
+      19. {"type": "token", "text": " me"}
+      20. {"type": "token", "text": " cover"}
+      21. {"type": "token", "text": " both"}
+      22. {"type": "token", "text": "."}
+      23. {"type": "token", "text": "\n\n1"}
+      24. {"type": "token", "text": "."}
+      25. {"type": "token", "text": " 2"}
+      26. {"type": "token", "text": "k"}
+      27. {"type": "token", "text": "+"}
+      28. {"type": "token", "text": " W"}
+      29. {"type": "token", "text": "Q"}
+      30. {"type": "token", "text": "HD"}
+      31. {"type": "token", "text": " or"}
+      32. {"type": "token", "text": " higher"}
+      33. {"type": "token", "text": " cameras"}
+      34. {"type": "token", "text": " ("}
+      35. {"type": "token", "text": "e"}
+      36. {"type": "token", "text": ".g"}
+      37. {"type": "token", "text": "."}
+      38. {"type": "token", "text": " IN"}
+      39. {"type": "token", "text": "-"}
+      40. {"type": "token", "text": "9"}
+      41. {"type": "token", "text": "4"}
+      42. {"type": "token", "text": "2"}
+      43. {"type": "token", "text": "0"}
+      44. {"type": "token", "text": ","}
+      45. {"type": "token", "text": " IN"}
+      46. {"type": "token", "text": "-"}
+      47. {"type": "token", "text": "9"}
+      48. {"type": "token", "text": "4"}
+      49. {"type": "token", "text": "0"}
+      50. {"type": "token", "text": "8"}
+      51. {"type": "token", "text": ","}
+      52. {"type": "token", "text": " IN"}
+      53. {"type": "token", "text": "-"}
+      54. {"type": "token", "text": "8"}
+      55. {"type": "token", "text": "4"}
+      56. {"type": "token", "text": "1"}
+      57. {"type": "token", "text": "5"}
+      58. {"type": "token", "text": ","}
+      59. {"type": "token", "text": " IN"}
+      60. {"type": "token", "text": "-"}
+      61. {"type": "token", "text": "8"}
+      62. {"type": "token", "text": "4"}
+      63. {"type": "token", "text": "0"}
+      64. {"type": "token", "text": "3"}
+      65. {"type": "token", "text": ","}
+      66. {"type": "token", "text": " IN"}
+      67. {"type": "token", "text": "-"}
+      68. {"type": "token", "text": "8"}
+      69. {"type": "token", "text": "4"}
+      70. {"type": "token", "text": "0"}
+      71. {"type": "token", "text": "1"}
+      72. {"type": "token", "text": ")"}
+      73. {"type": "token", "text": "\nThese"}
+      74. {"type": "token", "text": " cameras"}
+      75. {"type": "token", "text": " ship"}
+      76. {"type": "token", "text": " with"}
+      77. {"type": "token", "text": " a"}
+      78. {"type": "token", "text": " built"}
+      79. {"type": "token", "text": "-in"}
+      80. {"type": "token", "text": " Mos"}
+      81. {"type": "token", "text": "quit"}
+      82. {"type": "token", "text": "to"}
+      83. {"type": "token", "text": " MQTT"}
+      84. {"type": "token", "text": "v"}
+      85. {"type": "token", "text": "5"}
+      86. {"type": "token", "text": " broker"}
+      87. {"type": "token", "text": "."}
+      88. {"type": "token", "text": " You"}
+      89. {"type": "token", "text": " don"}
+      90. {"type": "token", "text": "'t"}
+      91. {"type": "token", "text": " run"}
+      92. {"type": "token", "text": " a"}
+      93. {"type": "token", "text": " separate"}
+      94. {"type": "token", "text": " broker"}
+      95. {"type": "token", "text": ";"}
+      96. {"type": "token", "text": " you"}
+      97. {"type": "token", "text": " configure"}
+      98. {"type": "token", "text": " the"}
+      99. {"type": "token", "text": " broker"}
+      100. {"type": "token", "text": " settings"}
+      101. {"type": "token", "text": " directly"}
+      102. {"type": "token", "text": " in"}
+      103. {"type": "token", "text": " the"}
+      104. {"type": "token", "text": " camera"}
+      105. {"type": "token", "text": "'s"}
+      106. {"type": "token", "text": " web"}
+      107. {"type": "token", "text": " user"}
+      108. {"type": "token", "text": " interface"}
+      109. {"type": "token", "text": "."}
+      110. {"type": "token", "text": " The"}
+      111. {"type": "token", "text": " key"}
+      112. {"type": "token", "text": " settings"}
+      113. {"type": "token", "text": " you"}
+      114. {"type": "token", "text": " set"}
+      115. {"type": "token", "text": " there"}
+      116. {"type": "token", "text": " are"}
+      117. {"type": "token", "text": ":"}
+      118. {"type": "token", "text": "\n\n-"}
+      119. {"type": "token", "text": " Broker"}
+      120. {"type": "token", "text": " IP"}
+      121. {"type": "token", "text": " address"}
+      122. {"type": "token", "text": " ("}
+      123. {"type": "token", "text": "the"}
+      124. {"type": "token", "text": " camera"}
+      125. {"type": "token", "text": "'s"}
+      126. {"type": "token", "text": " own"}
+      127. {"type": "token", "text": " IP"}
+      128. {"type": "token", "text": ","}
+      129. {"type": "token", "text": " since"}
+      130. {"type": "token", "text": " the"}
+      131. {"type": "token", "text": " broker"}
+      132. {"type": "token", "text": " is"}
+      133. {"type": "token", "text": " on"}
+      134. {"type": "token", "text": " the"}
+      135. {"type": "token", "text": " camera"}
+      136. {"type": "token", "text": ")"}
+      137. {"type": "token", "text": "\n-"}
+      138. {"type": "token", "text": " MQTT"}
+      139. {"type": "token", "text": " port"}
+      140. {"type": "token", "text": " ("}
+      141. {"type": "token", "text": "default"}
+      142. {"type": "token", "text": " 1"}
+      143. {"type": "token", "text": "8"}
+      144. {"type": "token", "text": "8"}
+      145. {"type": "token", "text": "3"}
+      146. {"type": "token", "text": ";"}
+      147. {"type": "token", "text": " port"}
+      148. {"type": "token", "text": " 1"}
+      149. {"type": "token", "text": "8"}
+      150. {"type": "token", "text": "8"}
+      151. {"type": "token", "text": "5"}
+      152. {"type": "token", "text": " is"}
+      153. {"type": "token", "text": " used"}
+      154. {"type": "token", "text": " for"}
+      155. {"type": "token", "text": " the"}
+      156. {"type": "token", "text": " WebSocket"}
+      157. {"type": "token", "text": " endpoint"}
+      158. {"type": "token", "text": ")"}
+      159. {"type": "token", "text": "\n-"}
+      160. {"type": "token", "text": " Broker"}
+      161. {"type": "token", "text": " username"}
+      162. {"type": "token", "text": " and"}
+      163. {"type": "token", "text": " password"}
+      164. {"type": "token", "text": " ("}
+      165. {"type": "token", "text": "e"}
+      166. {"type": "token", "text": ".g"}
+      167. {"type": "token", "text": "."}
+      168. {"type": "token", "text": " admin"}
+      169. {"type": "token", "text": " /"}
+      170. {"type": "token", "text": " inst"}
+      171. {"type": "token", "text": "ar"}
+      172. {"type": "token", "text": ")"}
+      173. {"type": "token", "text": "\n-"}
+      174. {"type": "token", "text": " MQTT"}
+      175. {"type": "token", "text": " topic"}
+      176. {"type": "token", "text": " prefix"}
+      177. {"type": "token", "text": " ("}
+      178. {"type": "token", "text": "e"}
+      179. {"type": "token", "text": ".g"}
+      180. {"type": "token", "text": "."}
+      181. {"type": "token", "text": " cameras"}
+      182. {"type": "token", "text": "/)"}
+      183. {"type": "token", "text": "\n-"}
+      184. {"type": "token", "text": " Camera"}
+      185. {"type": "token", "text": " client"}
+      186. {"type": "token", "text": " ID"}
+      187. {"type": "token", "text": " ("}
+      188. {"type": "token", "text": "e"}
+      189. {"type": "token", "text": ".g"}
+      190. {"type": "token", "text": "."}
+      191. {"type": "token", "text": " 1"}
+      192. {"type": "token", "text": "1"}
+      193. {"type": "token", "text": "5"}
+      194. {"type": "token", "text": "/)"}
+      195. {"type": "token", "text": "\n\nOnce"}
+      196. {"type": "token", "text": " those"}
+      197. {"type": "token", "text": " are"}
+      198. {"type": "token", "text": " set"}
+      199. {"type": "token", "text": ","}
+      200. {"type": "token", "text": " any"}
+      201. {"type": "token", "text": " MQTT"}
+      202. {"type": "token", "text": " client"}
+      203. {"type": "token", "text": " ("}
+      204. {"type": "token", "text": "Node"}
+      205. {"type": "token", "text": "-"}
+      206. {"type": "token", "text": "RED"}
+      207. {"type": "token", "text": ","}
+      208. {"type": "token", "text": " Open"}
+      209. {"type": "token", "text": "H"}
+      210. {"type": "token", "text": "AB"}
+      211. {"type": "token", "text": ","}
+      212. {"type": "token", "text": " a"}
+      213. {"type": "token", "text": " browser"}
+      214. {"type": "token", "text": "-based"}
+      215. {"type": "token", "text": " WebSocket"}
+      216. {"type": "token", "text": " client"}
+      217. {"type": "token", "text": ","}
+      218. {"type": "token", "text": " Blue"}
+      219. {"type": "token", "text": " Iris"}
+      220. {"type": "token", "text": ","}
+      221. {"type": "token", "text": " Home"}
+      222. {"type": "token", "text": "y"}
+      223. {"type": "token", "text": ","}
+      224. {"type": "token", "text": " etc"}
+      225. {"type": "token", "text": ".)"}
+      226. {"type": "token", "text": " connects"}
+      227. {"type": "token", "text": " to"}
+      228. {"type": "token", "text": " the"}
+      229. {"type": "token", "text": " camera"}
+      230. {"type": "token", "text": "'s"}
+      231. {"type": "token", "text": " broker"}
+      232. {"type": "token", "text": " using"}
+      233. {"type": "token", "text": " that"}
+      234. {"type": "token", "text": " IP"}
+      235. {"type": "token", "text": ","}
+      236. {"type": "token", "text": " port"}
+      237. {"type": "token", "text": ","}
+      238. {"type": "token", "text": " login"}
+      239. {"type": "token", "text": ","}
+      240. {"type": "token", "text": " and"}
+      241. {"type": "token", "text": " prefix"}
+      242. {"type": "token", "text": "."}
+      243. {"type": "token", "text": " For"}
+      244. {"type": "token", "text": " example"}
+      245. {"type": "token", "text": ","}
+      246. {"type": "token", "text": " to"}
+      247. {"type": "token", "text": " control"}
+      248. {"type": "token", "text": " a"}
+      249. {"type": "token", "text": " privacy"}
+      250. {"type": "token", "text": " mask"}
+      251. {"type": "token", "text": " you"}
+      252. {"type": "token", "text": " would"}
+      253. {"type": "token", "text": " publish"}
+      254. {"type": "token", "text": " to"}
+      255. {"type": "token", "text": " a"}
+      256. {"type": "token", "text": " topic"}
+      257. {"type": "token", "text": " like"}
+      258. {"type": "token", "text": " cameras"}
+      259. {"type": "token", "text": "/"}
+      260. {"type": "token", "text": "1"}
+      261. {"type": "token", "text": "1"}
+      262. {"type": "token", "text": "5"}
+      263. {"type": "token", "text": "/m"}
+      264. {"type": "token", "text": "ult"}
+      265. {"type": "token", "text": "imedia"}
+      266. {"type": "token", "text": "/"}
+      267. {"type": "token", "text": "privacy"}
+      268. {"type": "token", "text": "/"}
+      269. {"type": "token", "text": "region"}
+      270. {"type": "token", "text": "1"}
+      271. {"type": "token", "text": "/"}
+      272. {"type": "token", "text": "enable"}
+      273. {"type": "token", "text": " with"}
+      274. {"type": "token", "text": " a"}
+      275. {"type": "token", "text": " JSON"}
+      276. {"type": "token", "text": " payload"}
+      277. {"type": "token", "text": " {\""}
+      278. {"type": "token", "text": "val"}
+      279. {"type": "token", "text": "\":\""}
+      280. {"type": "token", "text": "1"}
+      281. {"type": "token", "text": "\""}
+      282. {"type": "token", "text": "}."}
+      283. {"type": "token", "text": "\n\nYou"}
+      284. {"type": "token", "text": " can"}
+      285. {"type": "token", "text": " also"}
+      286. {"type": "token", "text": " use"}
+      287. {"type": "token", "text": " the"}
+      288. {"type": "token", "text": " camera"}
+      289. {"type": "token", "text": "'s"}
+      290. {"type": "token", "text": " MQTT"}
+      291. {"type": "token", "text": "v"}
+      292. {"type": "token", "text": "5"}
+      293. {"type": "token", "text": " WebSocket"}
+      294. {"type": "token", "text": " interface"}
+      295. {"type": "token", "text": " ("}
+      296. {"type": "token", "text": "port"}
+      297. {"type": "token", "text": " 1"}
+      298. {"type": "token", "text": "8"}
+      299. {"type": "token", "text": "8"}
+      300. {"type": "token", "text": "5"}
+      301. {"type": "token", "text": ")"}
+      302. {"type": "token", "text": " to"}
+      303. {"type": "token", "text": " control"}
+      304. {"type": "token", "text": " the"}
+      305. {"type": "token", "text": " camera"}
+      306. {"type": "token", "text": " directly"}
+      307. {"type": "token", "text": " from"}
+      308. {"type": "token", "text": " a"}
+      309. {"type": "token", "text": " web"}
+      310. {"type": "token", "text": " page"}
+      311. {"type": "token", "text": " using"}
+      312. {"type": "token", "text": " the"}
+      313. {"type": "token", "text": " MQTT"}
+      314. {"type": "token", "text": ".js"}
+      315. {"type": "token", "text": " library"}
+      316. {"type": "token", "text": "."}
+      317. {"type": "token", "text": " A"}
+      318. {"type": "token", "text": " ready"}
+      319. {"type": "token", "text": "-made"}
+      320. {"type": "token", "text": " web"}
+      321. {"type": "token", "text": " client"}
+      322. {"type": "token", "text": " is"}
+      323. {"type": "token", "text": " available"}
+      324. {"type": "token", "text": " on"}
+      325. {"type": "token", "text": " GitHub"}
+      326. {"type": "token", "text": ";"}
+      327. {"type": "token", "text": " you"}
+      328. {"type": "token", "text": " just"}
+      329. {"type": "token", "text": " fill"}
+      330. {"type": "token", "text": " in"}
+      331. {"type": "token", "text": " the"}
+      332. {"type": "token", "text": " broker"}
+      333. {"type": "token", "text": " IP"}
+      334. {"type": "token", "text": ","}
+      335. {"type": "token", "text": " WebSocket"}
+      336. {"type": "token", "text": " port"}
+      337. {"type": "token", "text": ","}
+      338. {"type": "token", "text": " username"}
+      339. {"type": "token", "text": ","}
+      340. {"type": "token", "text": " password"}
+      341. {"type": "token", "text": ","}
+      342. {"type": "token", "text": " prefix"}
+      343. {"type": "token", "text": ","}
+      344. {"type": "token", "text": " and"}
+      345. {"type": "token", "text": " camera"}
+      346. {"type": "token", "text": " ID"}
+      347. {"type": "token", "text": " in"}
+      348. {"type": "token", "text": " its"}
+      349. {"type": "token", "text": " config"}
+      350. {"type": "token", "text": ".js"}
+      351. {"type": "token", "text": " file"}
+      352. {"type": "token", "text": "."}
+      353. {"type": "token", "text": "\n\n2"}
+      354. {"type": "token", "text": "."}
+      355. {"type": "token", "text": " Full"}
+      356. {"type": "token", "text": " HD"}
+      357. {"type": "token", "text": " and"}
+      358. {"type": "token", "text": " older"}
+      359. {"type": "token", "text": " cameras"}
+      360. {"type": "token", "text": " ("}
+      361. {"type": "token", "text": "e"}
+      362. {"type": "token", "text": ".g"}
+      363. {"type": "token", "text": "."}
+      364. {"type": "token", "text": " IN"}
+      365. {"type": "token", "text": "-"}
+      366. {"type": "token", "text": "9"}
+      367. {"type": "token", "text": "0"}
+      368. {"type": "token", "text": "2"}
+      369. {"type": "token", "text": "0"}
+      370. {"type": "token", "text": ","}
+      371. {"type": "token", "text": " IN"}
+      372. {"type": "token", "text": "-"}
+      373. {"type": "token", "text": "8"}
+      374. {"type": "token", "text": "0"}
+      375. {"type": "token", "text": "0"}
+      376. {"type": "token", "text": "3"}
+      377. {"type": "token", "text": ","}
+      378. {"type": "token", "text": " IN"}
+      379. {"type": "token", "text": "-"}
+      380. {"type": "token", "text": "6"}
+      381. {"type": "token", "text": "0"}
+      382. {"type": "token", "text": "0"}
+      383. {"type": "token", "text": "1"}
+      384. {"type": "token", "text": ","}
+      385. {"type": "token", "text": " etc"}
+      386. {"type": "token", "text": ".)"}
+      387. {"type": "token", "text": "\nThese"}
+      388. {"type": "token", "text": " cameras"}
+      389. {"type": "token", "text": " act"}
+      390. {"type": "token", "text": " as"}
+      391. {"type": "token", "text": " MQTT"}
+      392. {"type": "token", "text": " clients"}
+      393. {"type": "token", "text": " and"}
+      394. {"type": "token", "text": " need"}
+      395. {"type": "token", "text": " to"}
+      396. {"type": "token", "text": " connect"}
+      397. {"type": "token", "text": " to"}
+      398. {"type": "token", "text": " an"}
+      399. {"type": "token", "text": " external"}
+      400. {"type": "token", "text": " broker"}
+      401. {"type": "token", "text": "."}
+      402. {"type": "token", "text": " The"}
+      403. {"type": "token", "text": " typical"}
+      404. {"type": "token", "text": " steps"}
+      405. {"type": "token", "text": " are"}
+      406. {"type": "token", "text": ":"}
+      407. {"type": "token", "text": "\n\na"}
+      408. {"type": "token", "text": ")"}
+      409. {"type": "token", "text": " Set"}
+      410. {"type": "token", "text": " up"}
+      411. {"type": "token", "text": " an"}
+      412. {"type": "token", "text": " external"}
+      413. {"type": "token", "text": " broker"}
+      414. {"type": "token", "text": "."}
+      415. {"type": "token", "text": " The"}
+      416. {"type": "token", "text": " wiki"}
+      417. {"type": "token", "text": " walks"}
+      418. {"type": "token", "text": " through"}
+      419. {"type": "token", "text": " installing"}
+      420. {"type": "token", "text": " Eclipse"}
+      421. {"type": "token", "text": " Mos"}
+      422. {"type": "token", "text": "quit"}
+      423. {"type": "token", "text": "to"}
+      424. {"type": "token", "text": " in"}
+      425. {"type": "token", "text": " a"}
+      426. {"type": "token", "text": " Docker"}
+      427. {"type": "token", "text": " container"}
+      428. {"type": "token", "text": " on"}
+      429. {"type": "token", "text": " a"}
+      430. {"type": "token", "text": " Linux"}
+      431. {"type": "token", "text": " host"}
+      432. {"type": "token", "text": "."}
+      433. {"type": "token", "text": " You"}
+      434. {"type": "token", "text": " create"}
+      435. {"type": "token", "text": " a"}
+      436. {"type": "token", "text": " config"}
+      437. {"type": "token", "text": " file"}
+      438. {"type": "token", "text": " ("}
+      439. {"type": "token", "text": "mos"}
+      440. {"type": "token", "text": "quit"}
+      441. {"type": "token", "text": "to"}
+      442. {"type": "token", "text": ".conf"}
+      443. {"type": "token", "text": ")"}
+      444. {"type": "token", "text": " with"}
+      445. {"type": "token", "text": " persistence"}
+      446. {"type": "token", "text": " and"}
+      447. {"type": "token", "text": " logging"}
+      448. {"type": "token", "text": ","}
+      449. {"type": "token", "text": " run"}
+      450. {"type": "token", "text": " the"}
+      451. {"type": "token", "text": " container"}
+      452. {"type": "token", "text": " exposing"}
+      453. {"type": "token", "text": " port"}
+      454. {"type": "token", "text": " 1"}
+      455. {"type": "token", "text": "8"}
+      456. {"type": "token", "text": "8"}
+      457. {"type": "token", "text": "3"}
+      458. {"type": "token", "text": " ("}
+      459. {"type": "token", "text": "and"}
+      460. {"type": "token", "text": " optionally"}
+      461. {"type": "token", "text": " 9"}
+      462. {"type": "token", "text": "0"}
+      463. {"type": "token", "text": "0"}
+      464. {"type": "token", "text": "1"}
+      465. {"type": "token", "text": " for"}
+      466. {"type": "token", "text": " WebSocket"}
+      467. {"type": "token", "text": "),"}
+      468. {"type": "token", "text": " and"}
+      469. {"type": "token", "text": " add"}
+      470. {"type": "token", "text": " user"}
+      471. {"type": "token", "text": " authentication"}
+      472. {"type": "token", "text": " via"}
+      473. {"type": "token", "text": " mos"}
+      474. {"type": "token", "text": "quit"}
+      475. {"type": "token", "text": "to"}
+      476. {"type": "token", "text": "_passwd"}
+      477. {"type": "token", "text": " to"}
+      478. {"type": "token", "text": " create"}
+      479. {"type": "token", "text": " a"}
+      480. {"type": "token", "text": " password"}
+      481. {"type": "token", "text": " file"}
+      482. {"type": "token", "text": "."}
+      483. {"type": "token", "text": " Then"}
+      484. {"type": "token", "text": " restart"}
+      485. {"type": "token", "text": " the"}
+      486. {"type": "token", "text": " container"}
+      487. {"type": "token", "text": "."}
+      488. {"type": "token", "text": "\n\nb"}
+      489. {"type": "token", "text": ")"}
+      490. {"type": "token", "text": " Point"}
+      491. {"type": "token", "text": " the"}
+      492. {"type": "token", "text": " camera"}
+      493. {"type": "token", "text": " at"}
+      494. {"type": "token", "text": " the"}
+      495. {"type": "token", "text": " broker"}
+      496. {"type": "token", "text": "."}
+      497. {"type": "token", "text": " In"}
+      498. {"type": "token", "text": " the"}
+      499. {"type": "token", "text": " camera"}
+      500. {"type": "token", "text": "'s"}
+      501. {"type": "token", "text": " web"}
+      502. {"type": "token", "text": " UI"}
+      503. {"type": "token", "text": ","}
+      504. {"type": "token", "text": " open"}
+      505. {"type": "token", "text": " the"}
+      506. {"type": "token", "text": " MQTT"}
+      507. {"type": "token", "text": " Broker"}
+      508. {"type": "token", "text": " Configuration"}
+      509. {"type": "token", "text": " page"}
+      510. {"type": "token", "text": " and"}
+      511. {"type": "token", "text": " enter"}
+      512. {"type": "token", "text": ":"}
+      513. {"type": "token", "text": "\n   -"}
+      514. {"type": "token", "text": " The"}
+      515. {"type": "token", "text": " IP"}
+      516. {"type": "token", "text": " address"}
+      517. {"type": "token", "text": " of"}
+      518. {"type": "token", "text": " the"}
+      519. {"type": "token", "text": " host"}
+      520. {"type": "token", "text": " running"}
+      521. {"type": "token", "text": " the"}
+      522. {"type": "token", "text": " broker"}
+      523. {"type": "token", "text": "\n   -"}
+      524. {"type": "token", "text": " The"}
+      525. {"type": "token", "text": " MQTT"}
+      526. {"type": "token", "text": " port"}
+      527. {"type": "token", "text": " ("}
+      528. {"type": "token", "text": "default"}
+      529. {"type": "token", "text": " 1"}
+      530. {"type": "token", "text": "8"}
+      531. {"type": "token", "text": "8"}
+      532. {"type": "token", "text": "3"}
+      533. {"type": "token", "text": ")"}
+      534. {"type": "token", "text": "\n   -"}
+      535. {"type": "token", "text": " The"}
+      536. {"type": "token", "text": " username"}
+      537. {"type": "token", "text": " and"}
+      538. {"type": "token", "text": " password"}
+      539. {"type": "token", "text": " you"}
+      540. {"type": "token", "text": " created"}
+      541. {"type": "token", "text": " on"}
+      542. {"type": "token", "text": " the"}
+      543. {"type": "token", "text": " broker"}
+      544. {"type": "token", "text": "\n\nAfter"}
+      545. {"type": "token", "text": " that"}
+      546. {"type": "token", "text": ","}
+      547. {"type": "token", "text": " the"}
+      548. {"type": "token", "text": " camera"}
+      549. {"type": "token", "text": " publishes"}
+      550. {"type": "token", "text": " and"}
+      551. {"type": "token", "text": " subscri"}
+      552. {"type": "token", "text": "bes"}
+      553. {"type": "token", "text": " to"}
+      554. {"type": "token", "text": " topics"}
+      555. {"type": "token", "text": " on"}
+      556. {"type": "token", "text": " your"}
+      557. {"type": "token", "text": " broker"}
+      558. {"type": "token", "text": ","}
+      559. {"type": "token", "text": " and"}
+      560. {"type": "token", "text": " you"}
+      561. {"type": "token", "text": " can"}
+      562. {"type": "token", "text": " use"}
+      563. {"type": "token", "text": " tools"}
+      564. {"type": "token", "text": " like"}
+      565. {"type": "token", "text": " Node"}
+      566. {"type": "token", "text": "-"}
+      567. {"type": "token", "text": "RED"}
+      568. {"type": "token", "text": ","}
+      569. {"type": "token", "text": " Open"}
+      570. {"type": "token", "text": "H"}
+      571. {"type": "token", "text": "AB"}
+      572. {"type": "token", "text": ","}
+      573. {"type": "token", "text": " MQTT"}
+      574. {"type": "token", "text": " Explorer"}
+      575. {"type": "token", "text": ","}
+      576. {"type": "token", "text": " or"}
+      577. {"type": "token", "text": " MQTT"}
+      578. {"type": "token", "text": ".fx"}
+      579. {"type": "token", "text": " to"}
+      580. {"type": "token", "text": " send"}
+      581. {"type": "token", "text": " commands"}
+      582. {"type": "token", "text": " and"}
+      583. {"type": "token", "text": " monitor"}
+      584. {"type": "token", "text": " traffic"}
+      585. {"type": "token", "text": "."}
+      586. {"type": "token", "text": "\n\nUse"}
+      587. {"type": "token", "text": "ful"}
+      588. {"type": "token", "text": " wiki"}
+      589. {"type": "token", "text": " pages"}
+      590. {"type": "token", "text": ":"}
+      591. {"type": "token", "text": "\n-"}
+      592. {"type": "token", "text": " INST"}
+      593. {"type": "token", "text": "AR"}
+      594. {"type": "token", "text": " MQTT"}
+      595. {"type": "token", "text": " Server"}
+      596. {"type": "token", "text": " with"}
+      597. {"type": "token", "text": " Mos"}
+      598. {"type": "token", "text": "quit"}
+      599. {"type": "token", "text": "to"}
+      600. {"type": "token", "text": " ("}
+      601. {"type": "token", "text": "external"}
+      602. {"type": "token", "text": " broker"}
+      603. {"type": "token", "text": " setup"}
+      604. {"type": "token", "text": "):"}
+      605. {"type": "token", "text": " https"}
+      606. {"type": "token", "text": "://"}
+      607. {"type": "token", "text": "wiki"}
+      608. {"type": "token", "text": ".in"}
+      609. {"type": "token", "text": "star"}
+      610. {"type": "token", "text": ".com"}
+      611. {"type": "token", "text": "/en"}
+      612. {"type": "token", "text": "/"}
+      613. {"type": "token", "text": "Advanced"}
+      614. {"type": "token", "text": "_User"}
+      615. {"type": "token", "text": "/"}
+      616. {"type": "token", "text": "INST"}
+      617. {"type": "token", "text": "AR"}
+      618. {"type": "token", "text": "_M"}
+      619. {"type": "token", "text": "Q"}
+      620. {"type": "token", "text": "TT"}
+      621. {"type": "token", "text": "_B"}
+      622. {"type": "token", "text": "roker"}
+      623. {"type": "token", "text": "/M"}
+      624. {"type": "token", "text": "os"}
+      625. {"type": "token", "text": "quit"}
+      626. {"type": "token", "text": "to"}
+      627. {"type": "token", "text": "/"}
+      628. {"type": "token", "text": "\n-"}
+      629. {"type": "token", "text": " INST"}
+      630. {"type": "token", "text": "AR"}
+      631. {"type": "token", "text": " MQTT"}
+      632. {"type": "token", "text": " Server"}
+      633. {"type": "token", "text": " with"}
+      634. {"type": "token", "text": " Cloud"}
+      635. {"type": "token", "text": "MQ"}
+      636. {"type": "token", "text": "TT"}
+      637. {"type": "token", "text": " ("}
+      638. {"type": "token", "text": "managed"}
+      639. {"type": "token", "text": " cloud"}
+      640. {"type": "token", "text": " broker"}
+      641. {"type": "token", "text": "):"}
+      642. {"type": "token", "text": " https"}
+      643. {"type": "token", "text": "://"}
+      644. {"type": "token", "text": "wiki"}
+      645. {"type": "token", "text": ".in"}
+      646. {"type": "token", "text": "star"}
+      647. {"type": "token", "text": ".com"}
+      648. {"type": "token", "text": "/en"}
+      649. {"type": "token", "text": "/"}
+      650. {"type": "token", "text": "Advanced"}
+      651. {"type": "token", "text": "_User"}
+      652. {"type": "token", "text": "/"}
+      653. {"type": "token", "text": "INST"}
+      654. {"type": "token", "text": "AR"}
+      655. {"type": "token", "text": "_M"}
+      656. {"type": "token", "text": "Q"}
+      657. {"type": "token", "text": "TT"}
+      658. {"type": "token", "text": "_B"}
+      659. {"type": "token", "text": "roker"}
+      660. {"type": "token", "text": "/"}
+      661. {"type": "token", "text": "Cloud"}
+      662. {"type": "token", "text": "_M"}
+      663. {"type": "token", "text": "Q"}
+      664. {"type": "token", "text": "TT"}
+      665. {"type": "token", "text": "/"}
+      666. {"type": "token", "text": "\n-"}
+      667. {"type": "token", "text": " INST"}
+      668. {"type": "token", "text": "AR"}
+      669. {"type": "token", "text": " MQTT"}
+      670. {"type": "token", "text": " Server"}
+      671. {"type": "token", "text": " with"}
+      672. {"type": "token", "text": " Node"}
+      673. {"type": "token", "text": "-"}
+      674. {"type": "token", "text": "RED"}
+      675. {"type": "token", "text": ":"}
+      676. {"type": "token", "text": " https"}
+      677. {"type": "token", "text": "://"}
+      678. {"type": "token", "text": "wiki"}
+      679. {"type": "token", "text": ".in"}
+      680. {"type": "token", "text": "star"}
+      681. {"type": "token", "text": ".com"}
+      682. {"type": "token", "text": "/en"}
+      683. {"type": "token", "text": "/"}
+      684. {"type": "token", "text": "Advanced"}
+      685. {"type": "token", "text": "_User"}
+      686. {"type": "token", "text": "/"}
+      687. {"type": "token", "text": "INST"}
+      688. {"type": "token", "text": "AR"}
+      689. {"type": "token", "text": "_M"}
+      690. {"type": "token", "text": "Q"}
+      691. {"type": "token", "text": "TT"}
+      692. {"type": "token", "text": "_B"}
+      693. {"type": "token", "text": "roker"}
+      694. {"type": "token", "text": "/"}
+      695. {"type": "token", "text": "Node"}
+      696. {"type": "token", "text": "-"}
+      697. {"type": "token", "text": "RED"}
+      698. {"type": "token", "text": "/"}
+      699. {"type": "token", "text": "\n-"}
+      700. {"type": "token", "text": " MQTT"}
+      701. {"type": "token", "text": "v"}
+      702. {"type": "token", "text": "5"}
+      703. {"type": "token", "text": " WebSocket"}
+      704. {"type": "token", "text": " client"}
+      705. {"type": "token", "text": " for"}
+      706. {"type": "token", "text": " W"}
+      707. {"type": "token", "text": "Q"}
+      708. {"type": "token", "text": "HD"}
+      709. {"type": "token", "text": " cameras"}
+      710. {"type": "token", "text": ":"}
+      711. {"type": "token", "text": " https"}
+      712. {"type": "token", "text": "://"}
+      713. {"type": "token", "text": "wiki"}
+      714. {"type": "token", "text": ".in"}
+      715. {"type": "token", "text": "star"}
+      716. {"type": "token", "text": ".com"}
+      717. {"type": "token", "text": "/en"}
+      718. {"type": "token", "text": "/F"}
+      719. {"type": "token", "text": "requently"}
+      720. {"type": "token", "text": "_A"}
+      721. {"type": "token", "text": "sk"}
+      722. {"type": "token", "text": "ed"}
+      723. {"type": "token", "text": "_Q"}
+      724. {"type": "token", "text": "uestion"}
+      725. {"type": "token", "text": "/W"}
+      726. {"type": "token", "text": "Q"}
+      727. {"type": "token", "text": "HD"}
+      728. {"type": "token", "text": "_M"}
+      729. {"type": "token", "text": "Q"}
+      730. {"type": "token", "text": "TT"}
+      731. {"type": "token", "text": "v"}
+      732. {"type": "token", "text": "5"}
+      733. {"type": "token", "text": "_"}
+      734. {"type": "token", "text": "Web"}
+      735. {"type": "token", "text": "socket"}
+      736. {"type": "token", "text": "_Client"}
+      737. {"type": "token", "text": "/"}
+      738. {"type": "token", "text": "\n-"}
+      739. {"type": "token", "text": " Debug"}
+      740. {"type": "token", "text": "ging"}
+      741. {"type": "token", "text": " MQTT"}
+      742. {"type": "token", "text": " with"}
+      743. {"type": "token", "text": " MQTT"}
+      744. {"type": "token", "text": " Explorer"}
+      745. {"type": "token", "text": " /"}
+      746. {"type": "token", "text": " MQTT"}
+      747. {"type": "token", "text": ".fx"}
+      748. {"type": "token", "text": ":"}
+      749. {"type": "token", "text": " https"}
+      750. {"type": "token", "text": "://"}
+      751. {"type": "token", "text": "wiki"}
+      752. {"type": "token", "text": ".in"}
+      753. {"type": "token", "text": "star"}
+      754. {"type": "token", "text": ".com"}
+      755. {"type": "token", "text": "/en"}
+      756. {"type": "token", "text": "/"}
+      757. {"type": "token", "text": "Advanced"}
+      758. {"type": "token", "text": "_User"}
+      759. {"type": "token", "text": "/"}
+      760. {"type": "token", "text": "INST"}
+      761. {"type": "token", "text": "AR"}
+      762. {"type": "token", "text": "_M"}
+      763. {"type": "token", "text": "Q"}
+      764. {"type": "token", "text": "TT"}
+      765. {"type": "token", "text": "_B"}
+      766. {"type": "token", "text": "roker"}
+      767. {"type": "token", "text": "/"}
+      768. {"type": "token", "text": "Windows"}
+      769. {"type": "token", "text": "_mac"}
+      770. {"type": "token", "text": "OS"}
+      771. {"type": "token", "text": "_and"}
+      772. {"type": "token", "text": "_LINUX"}
+      773. {"type": "token", "text": "_App"}
+      774. {"type": "token", "text": "s"}
+      775. {"type": "token", "text": "/"}
+      776. {"type": "token", "text": "\n\nIf"}
+      777. {"type": "token", "text": " you"}
+      778. {"type": "token", "text": " tell"}
+      779. {"type": "token", "text": " me"}
+      780. {"type": "token", "text": " which"}
+      781. {"type": "token", "text": " camera"}
+      782. {"type": "token", "text": " model"}
+      783. {"type": "token", "text": " you"}
+      784. {"type": "token", "text": " have"}
+      785. {"type": "token", "text": " and"}
+      786. {"type": "token", "text": " what"}
+      787. {"type": "token", "text": " you"}
+      788. {"type": "token", "text": " want"}
+      789. {"type": "token", "text": " to"}
+      790. {"type": "token", "text": " do"}
+      791. {"type": "token", "text": " with"}
+      792. {"type": "token", "text": " MQTT"}
+      793. {"type": "token", "text": " ("}
+      794. {"type": "token", "text": "e"}
+      795. {"type": "token", "text": ".g"}
+      796. {"type": "token", "text": "."}
+      797. {"type": "token", "text": " integrate"}
+      798. {"type": "token", "text": " with"}
+      799. {"type": "token", "text": " Home"}
+      800. {"type": "token", "text": " Assistant"}
+      801. {"type": "token", "text": ","}
+      802. {"type": "token", "text": " Node"}
+      803. {"type": "token", "text": "-"}
+      804. {"type": "token", "text": "RED"}
+      805. {"type": "token", "text": ","}
+      806. {"type": "token", "text": " Open"}
+      807. {"type": "token", "text": "H"}
+      808. {"type": "token", "text": "AB"}
+      809. {"type": "token", "text": ","}
+      810. {"type": "token", "text": " or"}
+      811. {"type": "token", "text": " just"}
+      812. {"type": "token", "text": " test"}
+      813. {"type": "token", "text": " it"}
+      814. {"type": "token", "text": "),"}
+      815. {"type": "token", "text": " I"}
+      816. {"type": "token", "text": " can"}
+      817. {"type": "token", "text": " give"}
+      818. {"type": "token", "text": " you"}
+      819. {"type": "token", "text": " more"}
+      820. {"type": "token", "text": " specific"}
+      821. {"type": "token", "text": " steps"}
+      822. {"type": "token", "text": "."}
+      823. {"type": "done", "text": "There are two different situations depending on your camera model, so let me cover both.\n\n1. 2k+ WQHD or higher cameras (e.g. IN-9420, IN-9408, IN-8415, IN-8403, IN-8401)\nThese cameras ship with a built-in Mosquitto MQTTv5 broker. You don't run a separate broker; you configure the broker settings directly in the camera's web user interface. The key settings you set there are:\n\n- Broker IP address (the camera's own IP, since the broker is on the camera)\n- MQTT port (default 1883; port 1885 is used for the WebSocket endpoint)\n- Broker username and password (e.g. admin / instar)\n- MQTT topic prefix (e.g. cameras/)\n- Camera client ID (e.g. 115/)\n\nOnce those are set, any MQTT client (Node-RED, OpenHAB, a browser-based WebSocket client, Blue Iris, Homey, etc.) connects to the camera's broker using that IP, port, login, and prefix. For example, to control a privacy mask you would publish to a topic like cameras/115/multimedia/privacy/region1/enable with a JSON payload {\"val\":\"1\"}.\n\nYou can also use the camera's MQTTv5 WebSocket interface (port 1885) to control the camera directly from a web page using the MQTT.js library. A ready-made web client is available on GitHub; you just fill in the broker IP, WebSocket port, username, password, prefix, and camera ID in its config.js file.\n\n2. Full HD and older cameras (e.g. IN-9020, IN-8003, IN-6001, etc.)\nThese cameras act as MQTT clients and need to connect to an external broker. The typical steps are:\n\na) Set up an external broker. The wiki walks through installing Eclipse Mosquitto in a Docker container on a Linux host. You create a config file (mosquitto.conf) with persistence and logging, run the container exposing port 1883 (and optionally 9001 for WebSocket), and add user authentication via mosquitto_passwd to create a password file. Then restart the container.\n\nb) Point the camera at the broker. In the camera's web UI, open the MQTT Broker Configuration page and enter:\n   - The IP address of the host running the broker\n   - The MQTT port (default 1883)\n   - The username and password you created on the broker\n\nAfter that, the camera publishes and subscribes to topics on your broker, and you can use tools like Node-RED, OpenHAB, MQTT Explorer, or MQTT.fx to send commands and monitor traffic.\n\nUseful wiki pages:\n- INSTAR MQTT Server with Mosquitto (external broker setup): https://wiki.instar.com/en/Advanced_User/INSTAR_MQTT_Broker/Mosquitto/\n- INSTAR MQTT Server with CloudMQTT (managed cloud broker): https://wiki.instar.com/en/Advanced_User/INSTAR_MQTT_Broker/Cloud_MQTT/\n- INSTAR MQTT Server with Node-RED: https://wiki.instar.com/en/Advanced_User/INSTAR_MQTT_Broker/Node-RED/\n- MQTTv5 WebSocket client for WQHD cameras: https://wiki.instar.com/en/Frequently_Asked_Question/WQHD_MQTTv5_Websocket_Client/\n- Debugging MQTT with MQTT Explorer / MQTT.fx: https://wiki.instar.com/en/Advanced_User/INSTAR_MQTT_Broker/Windows_macOS_and_LINUX_Apps/\n\nIf you tell me which camera model you have and what you want to do with MQTT (e.g. integrate with Home Assistant, Node-RED, OpenHAB, or just test it), I can give you more specific steps."}
+    answer:
+      There are two different situations depending on your camera model, so let me cover both.
+      
+      1. 2k+ WQHD or higher cameras (e.g. IN-9420, IN-9408, IN-8415, IN-8403, IN-8401)
+      These cameras ship with a built-in Mosquitto MQTTv5 broker. You don't run a separate broker; you configure the broker settings directly in the camera's web user interface. The key settings you set there are:
+      
+      - Broker IP address (the camera's own IP, since the broker is on the camera)
+      - MQTT port (default 1883; port 1885 is used for the WebSocket endpoint)
+      - Broker username and password (e.g. admin / instar)
+      - MQTT topic prefix (e.g. cameras/)
+      - Camera client ID (e.g. 115/)
+      
+      Once those are set, any MQTT client (Node-RED, OpenHAB, a browser-based WebSocket client, Blue Iris, Homey, etc.) connects to the camera's broker using that IP, port, login, and prefix. For example, to control a privacy mask you would publish to a topic like cameras/115/multimedia/privacy/region1/enable with a JSON payload {"val":"1"}.
+      
+      You can also use the camera's MQTTv5 WebSocket interface (port 1885) to control the camera directly from a web page using the MQTT.js library. A ready-made web client is available on GitHub; you just fill in the broker IP, WebSocket port, username, password, prefix, and camera ID in its config.js file.
+      
+      2. Full HD and older cameras (e.g. IN-9020, IN-8003, IN-6001, etc.)
+      These cameras act as MQTT clients and need to connect to an external broker. The typical steps are:
+      
+      a) Set up an external broker. The wiki walks through installing Eclipse Mosquitto in a Docker container on a Linux host. You create a config file (mosquitto.conf) with persistence and logging, run the container exposing port 1883 (and optionally 9001 for WebSocket), and add user authentication via mosquitto_passwd to create a password file. Then restart the container.
+      
+      b) Point the camera at the broker. In the camera's web UI, open the MQTT Broker Configuration page and enter:
+         - The IP address of the host running the broker
+         - The MQTT port (default 1883)
+         - The username and password you created on the broker
+      
+      After that, the camera publishes and subscribes to topics on your broker, and you can use tools like Node-RED, OpenHAB, MQTT Explorer, or MQTT.fx to send commands and monitor traffic.
+      
+      Useful wiki pages:
+      - INSTAR MQTT Server with Mosquitto (external broker setup): https://wiki.instar.com/en/Advanced_User/INSTAR_MQTT_Broker/Mosquitto/
+      - INSTAR MQTT Server with CloudMQTT (managed cloud broker): https://wiki.instar.com/en/Advanced_User/INSTAR_MQTT_Broker/Cloud_MQTT/
+      - INSTAR MQTT Server with Node-RED: https://wiki.instar.com/en/Advanced_User/INSTAR_MQTT_Broker/Node-RED/
+      - MQTTv5 WebSocket client for WQHD cameras: https://wiki.instar.com/en/Frequently_Asked_Question/WQHD_MQTTv5_Websocket_Client/
+      - Debugging MQTT with MQTT Explorer / MQTT.fx: https://wiki.instar.com/en/Advanced_User/INSTAR_MQTT_Broker/Windows_macOS_and_LINUX_Apps/
+      
+      If you tell me which camera model you have and what you want to do with MQTT (e.g. integrate with Home Assistant, Node-RED, OpenHAB, or just test it), I can give you more specific steps.
+
+--- go (71.1 s) — terminal: done ---
+    event stream:
+      1. {"type": "status", "code": "thinking"}
+      2. {"type": "status", "code": "search"}
+      3. {"type": "status", "code": "search"}
+      4. {"type": "status", "code": "search"}
+      5. {"type": "token", "text": "Based"}
+      6. {"type": "token", "text": " on"}
+      7. {"type": "token", "text": " the"}
+      8. {"type": "token", "text": " INST"}
+      9. {"type": "token", "text": "AR"}
+      10. {"type": "token", "text": " wiki"}
+      11. {"type": "token", "text": ","}
+      12. {"type": "token", "text": " here"}
+      13. {"type": "token", "text": " is"}
+      14. {"type": "token", "text": " how"}
+      15. {"type": "token", "text": " you"}
+      16. {"type": "token", "text": " configure"}
+      17. {"type": "token", "text": " an"}
+      18. {"type": "token", "text": " MQTT"}
+      19. {"type": "token", "text": " broker"}
+      20. {"type": "token", "text": " for"}
+      21. {"type": "token", "text": " your"}
+      22. {"type": "token", "text": " INST"}
+      23. {"type": "token", "text": "AR"}
+      24. {"type": "token", "text": " camera"}
+      25. {"type": "token", "text": "."}
+      26. {"type": "token", "text": " There"}
+      27. {"type": "token", "text": " are"}
+      28. {"type": "token", "text": " two"}
+      29. {"type": "token", "text": " main"}
+      30. {"type": "token", "text": " approaches"}
+      31. {"type": "token", "text": ":"}
+      32. {"type": "token", "text": "\n\n1"}
+      33. {"type": "token", "text": "."}
+      34. {"type": "token", "text": " Use"}
+      35. {"type": "token", "text": " an"}
+      36. {"type": "token", "text": " external"}
+      37. {"type": "token", "text": " MQTT"}
+      38. {"type": "token", "text": " broker"}
+      39. {"type": "token", "text": " ("}
+      40. {"type": "token", "text": "e"}
+      41. {"type": "token", "text": ".g"}
+      42. {"type": "token", "text": "."}
+      43. {"type": "token", "text": " Mos"}
+      44. {"type": "token", "text": "quit"}
+      45. {"type": "token", "text": "to"}
+      46. {"type": "token", "text": ","}
+      47. {"type": "token", "text": " Cloud"}
+      48. {"type": "token", "text": "MQ"}
+      49. {"type": "token", "text": "TT"}
+      50. {"type": "token", "text": ")"}
+      51. {"type": "token", "text": " and"}
+      52. {"type": "token", "text": " connect"}
+      53. {"type": "token", "text": " your"}
+      54. {"type": "token", "text": " camera"}
+      55. {"type": "token", "text": " as"}
+      56. {"type": "token", "text": " a"}
+      57. {"type": "token", "text": " client"}
+      58. {"type": "token", "text": "."}
+      59. {"type": "token", "text": "\n2"}
+      60. {"type": "token", "text": "."}
+      61. {"type": "token", "text": " Use"}
+      62. {"type": "token", "text": " one"}
+      63. {"type": "token", "text": " of"}
+      64. {"type": "token", "text": " your"}
+      65. {"type": "token", "text": " INST"}
+      66. {"type": "token", "text": "AR"}
+      67. {"type": "token", "text": " cameras"}
+      68. {"type": "token", "text": " as"}
+      69. {"type": "token", "text": " the"}
+      70. {"type": "token", "text": " broker"}
+      71. {"type": "token", "text": " itself"}
+      72. {"type": "token", "text": " ("}
+      73. {"type": "token", "text": "for"}
+      74. {"type": "token", "text": " multi"}
+      75. {"type": "token", "text": "-camera"}
+      76. {"type": "token", "text": " setups"}
+      77. {"type": "token", "text": ")."}
+      78. {"type": "token", "text": "\n\nMost"}
+      79. {"type": "token", "text": " tutorials"}
+      80. {"type": "token", "text": " in"}
+      81. {"type": "token", "text": " the"}
+      82. {"type": "token", "text": " wiki"}
+      83. {"type": "token", "text": " focus"}
+      84. {"type": "token", "text": " on"}
+      85. {"type": "token", "text": " the"}
+      86. {"type": "token", "text": " first"}
+      87. {"type": "token", "text": " approach"}
+      88. {"type": "token", "text": ","}
+      89. {"type": "token", "text": " using"}
+      90. {"type": "token", "text": " the"}
+      91. {"type": "token", "text": " open"}
+      92. {"type": "token", "text": "-source"}
+      93. {"type": "token", "text": " Mos"}
+      94. {"type": "token", "text": "quit"}
+      95. {"type": "token", "text": "to"}
+      96. {"type": "token", "text": " broker"}
+      97. {"type": "token", "text": "."}
+      98. {"type": "token", "text": " Here"}
+      99. {"type": "token", "text": " is"}
+      100. {"type": "token", "text": " the"}
+      101. {"type": "token", "text": " general"}
+      102. {"type": "token", "text": " workflow"}
+      103. {"type": "token", "text": ":"}
+      104. {"type": "token", "text": "\n\nStep"}
+      105. {"type": "token", "text": " 1"}
+      106. {"type": "token", "text": " –"}
+      107. {"type": "token", "text": " Install"}
+      108. {"type": "token", "text": " and"}
+      109. {"type": "token", "text": " run"}
+      110. {"type": "token", "text": " a"}
+      111. {"type": "token", "text": " broker"}
+      112. {"type": "token", "text": "\n\nThe"}
+      113. {"type": "token", "text": " wiki"}
+      114. {"type": "token", "text": " recommends"}
+      115. {"type": "token", "text": " installing"}
+      116. {"type": "token", "text": " Eclipse"}
+      117. {"type": "token", "text": " Mos"}
+      118. {"type": "token", "text": "quit"}
+      119. {"type": "token", "text": "to"}
+      120. {"type": "token", "text": " via"}
+      121. {"type": "token", "text": " Docker"}
+      122. {"type": "token", "text": "."}
+      123. {"type": "token", "text": " You"}
+      124. {"type": "token", "text": " create"}
+      125. {"type": "token", "text": " three"}
+      126. {"type": "token", "text": " persistent"}
+      127. {"type": "token", "text": " directories"}
+      128. {"type": "token", "text": " ("}
+      129. {"type": "token", "text": "config"}
+      130. {"type": "token", "text": ","}
+      131. {"type": "token", "text": " data"}
+      132. {"type": "token", "text": ","}
+      133. {"type": "token", "text": " log"}
+      134. {"type": "token", "text": "),"}
+      135. {"type": "token", "text": " write"}
+      136. {"type": "token", "text": " a"}
+      137. {"type": "token", "text": " mos"}
+      138. {"type": "token", "text": "quit"}
+      139. {"type": "token", "text": "to"}
+      140. {"type": "token", "text": ".conf"}
+      141. {"type": "token", "text": " that"}
+      142. {"type": "token", "text": " enables"}
+      143. {"type": "token", "text": " persistence"}
+      144. {"type": "token", "text": " and"}
+      145. {"type": "token", "text": " file"}
+      146. {"type": "token", "text": " logging"}
+      147. {"type": "token", "text": ","}
+      148. {"type": "token", "text": " then"}
+      149. {"type": "token", "text": " run"}
+      150. {"type": "token", "text": " the"}
+      151. {"type": "token", "text": " container"}
+      152. {"type": "token", "text": " with"}
+      153. {"type": "token", "text": ":"}
+      154. {"type": "token", "text": "\n\nsudo"}
+      155. {"type": "token", "text": " docker"}
+      156. {"type": "token", "text": " run"}
+      157. {"type": "token", "text": " -"}
+      158. {"type": "token", "text": "ti"}
+      159. {"type": "token", "text": " -"}
+      160. {"type": "token", "text": "p"}
+      161. {"type": "token", "text": " 1"}
+      162. {"type": "token", "text": "8"}
+      163. {"type": "token", "text": "8"}
+      164. {"type": "token", "text": "3"}
+      165. {"type": "token", "text": ":"}
+      166. {"type": "token", "text": "1"}
+      167. {"type": "token", "text": "8"}
+      168. {"type": "token", "text": "8"}
+      169. {"type": "token", "text": "3"}
+      170. {"type": "token", "text": " -"}
+      171. {"type": "token", "text": "p"}
+      172. {"type": "token", "text": " 9"}
+      173. {"type": "token", "text": "0"}
+      174. {"type": "token", "text": "0"}
+      175. {"type": "token", "text": "1"}
+      176. {"type": "token", "text": ":"}
+      177. {"type": "token", "text": "9"}
+      178. {"type": "token", "text": "0"}
+      179. {"type": "token", "text": "0"}
+      180. {"type": "token", "text": "1"}
+      181. {"type": "token", "text": " -"}
+      182. {"type": "token", "text": "v"}
+      183. {"type": "token", "text": " /"}
+      184. {"type": "token", "text": "opt"}
+      185. {"type": "token", "text": "/m"}
+      186. {"type": "token", "text": "os"}
+      187. {"type": "token", "text": "quit"}
+      188. {"type": "token", "text": "to"}
+      189. {"type": "token", "text": "/config"}
+      190. {"type": "token", "text": ":/"}
+      191. {"type": "token", "text": "mos"}
+      192. {"type": "token", "text": "quit"}
+      193. {"type": "token", "text": "to"}
+      194. {"type": "token", "text": "/config"}
+      195. {"type": "token", "text": " -"}
+      196. {"type": "token", "text": "v"}
+      197. {"type": "token", "text": " /"}
+      198. {"type": "token", "text": "opt"}
+      199. {"type": "token", "text": "/m"}
+      200. {"type": "token", "text": "os"}
+      201. {"type": "token", "text": "quit"}
+      202. {"type": "token", "text": "to"}
+      203. {"type": "token", "text": "/data"}
+      204. {"type": "token", "text": ":/"}
+      205. {"type": "token", "text": "mos"}
+      206. {"type": "token", "text": "quit"}
+      207. {"type": "token", "text": "to"}
+      208. {"type": "token", "text": "/data"}
+      209. {"type": "token", "text": " -"}
+      210. {"type": "token", "text": "v"}
+      211. {"type": "token", "text": " /"}
+      212. {"type": "token", "text": "opt"}
+      213. {"type": "token", "text": "/m"}
+      214. {"type": "token", "text": "os"}
+      215. {"type": "token", "text": "quit"}
+      216. {"type": "token", "text": "to"}
+      217. {"type": "token", "text": "/log"}
+      218. {"type": "token", "text": ":/"}
+      219. {"type": "token", "text": "mos"}
+      220. {"type": "token", "text": "quit"}
+      221. {"type": "token", "text": "to"}
+      222. {"type": "token", "text": "/log"}
+      223. {"type": "token", "text": " eclipse"}
+      224. {"type": "token", "text": "-m"}
+      225. {"type": "token", "text": "os"}
+      226. {"type": "token", "text": "quit"}
+      227. {"type": "token", "text": "to"}
+      228. {"type": "token", "text": "\n\nPort"}
+      229. {"type": "token", "text": " 1"}
+      230. {"type": "token", "text": "8"}
+      231. {"type": "token", "text": "8"}
+      232. {"type": "token", "text": "3"}
+      233. {"type": "token", "text": " is"}
+      234. {"type": "token", "text": " the"}
+      235. {"type": "token", "text": " standard"}
+      236. {"type": "token", "text": " MQTT"}
+      237. {"type": "token", "text": " port"}
+      238. {"type": "token", "text": ";"}
+      239. {"type": "token", "text": " port"}
+      240. {"type": "token", "text": " 9"}
+      241. {"type": "token", "text": "0"}
+      242. {"type": "token", "text": "0"}
+      243. {"type": "token", "text": "1"}
+      244. {"type": "token", "text": " is"}
+      245. {"type": "token", "text": " optional"}
+      246. {"type": "token", "text": " ("}
+      247. {"type": "token", "text": "for"}
+      248. {"type": "token", "text": " WebSocket"}
+      249. {"type": "token", "text": " clients"}
+      250. {"type": "token", "text": ")."}
+      251. {"type": "token", "text": "\n\nStep"}
+      252. {"type": "token", "text": " 2"}
+      253. {"type": "token", "text": " –"}
+      254. {"type": "token", "text": " Add"}
+      255. {"type": "token", "text": " user"}
+      256. {"type": "token", "text": " authentication"}
+      257. {"type": "token", "text": "\n\nInside"}
+      258. {"type": "token", "text": " the"}
+      259. {"type": "token", "text": " running"}
+      260. {"type": "token", "text": " container"}
+      261. {"type": "token", "text": ","}
+      262. {"type": "token", "text": " generate"}
+      263. {"type": "token", "text": " a"}
+      264. {"type": "token", "text": " password"}
+      265. {"type": "token", "text": " file"}
+      266. {"type": "token", "text": ":"}
+      267. {"type": "token", "text": "\nmos"}
+      268. {"type": "token", "text": "quit"}
+      269. {"type": "token", "text": "to"}
+      270. {"type": "token", "text": "_passwd"}
+      271. {"type": "token", "text": " -"}
+      272. {"type": "token", "text": "c"}
+      273. {"type": "token", "text": " /"}
+      274. {"type": "token", "text": "mos"}
+      275. {"type": "token", "text": "quit"}
+      276. {"type": "token", "text": "to"}
+      277. {"type": "token", "text": "/config"}
+      278. {"type": "token", "text": "/pass"}
+      279. {"type": "token", "text": "wd"}
+      280. {"type": "token", "text": ".txt"}
+      281. {"type": "token", "text": " <your"}
+      282. {"type": "token", "text": "_username"}
+      283. {"type": "token", "text": ">"}
+      284. {"type": "token", "text": "\n\nThen"}
+      285. {"type": "token", "text": " edit"}
+      286. {"type": "token", "text": " mos"}
+      287. {"type": "token", "text": "quit"}
+      288. {"type": "token", "text": "to"}
+      289. {"type": "token", "text": ".conf"}
+      290. {"type": "token", "text": " to"}
+      291. {"type": "token", "text": " add"}
+      292. {"type": "token", "text": ":"}
+      293. {"type": "token", "text": "\nallow"}
+      294. {"type": "token", "text": "_an"}
+      295. {"type": "token", "text": "onymous"}
+      296. {"type": "token", "text": " false"}
+      297. {"type": "token", "text": "\npassword"}
+      298. {"type": "token", "text": "_file"}
+      299. {"type": "token", "text": " /"}
+      300. {"type": "token", "text": "mos"}
+      301. {"type": "token", "text": "quit"}
+      302. {"type": "token", "text": "to"}
+      303. {"type": "token", "text": "/config"}
+      304. {"type": "token", "text": "/pass"}
+      305. {"type": "token", "text": "wd"}
+      306. {"type": "token", "text": ".txt"}
+      307. {"type": "token", "text": "\n\nRestart"}
+      308. {"type": "token", "text": " the"}
+      309. {"type": "token", "text": " container"}
+      310. {"type": "token", "text": "."}
+      311. {"type": "token", "text": "\n\nStep"}
+      312. {"type": "token", "text": " 3"}
+      313. {"type": "token", "text": " –"}
+      314. {"type": "token", "text": " Connect"}
+      315. {"type": "token", "text": " the"}
+      316. {"type": "token", "text": " camera"}
+      317. {"type": "token", "text": "\n\nOpen"}
+      318. {"type": "token", "text": " your"}
+      319. {"type": "token", "text": " camera"}
+      320. {"type": "token", "text": "'s"}
+      321. {"type": "token", "text": " Web"}
+      322. {"type": "token", "text": " UI"}
+      323. {"type": "token", "text": " and"}
+      324. {"type": "token", "text": " go"}
+      325. {"type": "token", "text": " to"}
+      326. {"type": "token", "text": " the"}
+      327. {"type": "token", "text": " MQTT"}
+      328. {"type": "token", "text": " Broker"}
+      329. {"type": "token", "text": " Configuration"}
+      330. {"type": "token", "text": " page"}
+      331. {"type": "token", "text": "."}
+      332. {"type": "token", "text": " Enter"}
+      333. {"type": "token", "text": ":"}
+      334. {"type": "token", "text": "\n-"}
+      335. {"type": "token", "text": " The"}
+      336. {"type": "token", "text": " IP"}
+      337. {"type": "token", "text": " address"}
+      338. {"type": "token", "text": " of"}
+      339. {"type": "token", "text": " the"}
+      340. {"type": "token", "text": " machine"}
+      341. {"type": "token", "text": " running"}
+      342. {"type": "token", "text": " your"}
+      343. {"type": "token", "text": " broker"}
+      344. {"type": "token", "text": "\n-"}
+      345. {"type": "token", "text": " The"}
+      346. {"type": "token", "text": " MQTT"}
+      347. {"type": "token", "text": " port"}
+      348. {"type": "token", "text": " ("}
+      349. {"type": "token", "text": "default"}
+      350. {"type": "token", "text": " 1"}
+      351. {"type": "token", "text": "8"}
+      352. {"type": "token", "text": "8"}
+      353. {"type": "token", "text": "3"}
+      354. {"type": "token", "text": ")"}
+      355. {"type": "token", "text": "\n-"}
+      356. {"type": "token", "text": " The"}
+      357. {"type": "token", "text": " username"}
+      358. {"type": "token", "text": " and"}
+      359. {"type": "token", "text": " password"}
+      360. {"type": "token", "text": " you"}
+      361. {"type": "token", "text": " created"}
+      362. {"type": "token", "text": " ("}
+      363. {"type": "token", "text": "e"}
+      364. {"type": "token", "text": ".g"}
+      365. {"type": "token", "text": "."}
+      366. {"type": "token", "text": " admin"}
+      367. {"type": "token", "text": " /"}
+      368. {"type": "token", "text": " your"}
+      369. {"type": "token", "text": "-password"}
+      370. {"type": "token", "text": ")"}
+      371. {"type": "token", "text": "\n\nSave"}
+      372. {"type": "token", "text": " the"}
+      373. {"type": "token", "text": " settings"}
+      374. {"type": "token", "text": "."}
+      375. {"type": "token", "text": " The"}
+      376. {"type": "token", "text": " camera"}
+      377. {"type": "token", "text": " will"}
+      378. {"type": "token", "text": " now"}
+      379. {"type": "token", "text": " publish"}
+      380. {"type": "token", "text": " and"}
+      381. {"type": "token", "text": " subscribe"}
+      382. {"type": "token", "text": " on"}
+      383. {"type": "token", "text": " the"}
+      384. {"type": "token", "text": " broker"}
+      385. {"type": "token", "text": "."}
+      386. {"type": "token", "text": "\n\nStep"}
+      387. {"type": "token", "text": " 4"}
+      388. {"type": "token", "text": " ("}
+      389. {"type": "token", "text": "optional"}
+      390. {"type": "token", "text": ")"}
+      391. {"type": "token", "text": " –"}
+      392. {"type": "token", "text": " Use"}
+      393. {"type": "token", "text": " a"}
+      394. {"type": "token", "text": " client"}
+      395. {"type": "token", "text": " application"}
+      396. {"type": "token", "text": "\n\nYou"}
+      397. {"type": "token", "text": " can"}
+      398. {"type": "token", "text": " then"}
+      399. {"type": "token", "text": " connect"}
+      400. {"type": "token", "text": " tools"}
+      401. {"type": "token", "text": " like"}
+      402. {"type": "token", "text": " Node"}
+      403. {"type": "token", "text": "-"}
+      404. {"type": "token", "text": "RED"}
+      405. {"type": "token", "text": ","}
+      406. {"type": "token", "text": " Home"}
+      407. {"type": "token", "text": "y"}
+      408. {"type": "token", "text": ","}
+      409. {"type": "token", "text": " or"}
+      410. {"type": "token", "text": " custom"}
+      411. {"type": "token", "text": " scripts"}
+      412. {"type": "token", "text": " to"}
+      413. {"type": "token", "text": " the"}
+      414. {"type": "token", "text": " same"}
+      415. {"type": "token", "text": " broker"}
+      416. {"type": "token", "text": "."}
+      417. {"type": "token", "text": " In"}
+      418. {"type": "token", "text": " Node"}
+      419. {"type": "token", "text": "-"}
+      420. {"type": "token", "text": "RED"}
+      421. {"type": "token", "text": " you"}
+      422. {"type": "token", "text": " add"}
+      423. {"type": "token", "text": " an"}
+      424. {"type": "token", "text": " MQTT"}
+      425. {"type": "token", "text": " broker"}
+      426. {"type": "token", "text": " node"}
+      427. {"type": "token", "text": " pointing"}
+      428. {"type": "token", "text": " at"}
+      429. {"type": "token", "text": " the"}
+      430. {"type": "token", "text": " broker"}
+      431. {"type": "token", "text": " IP"}
+      432. {"type": "token", "text": " and"}
+      433. {"type": "token", "text": " port"}
+      434. {"type": "token", "text": ","}
+      435. {"type": "token", "text": " upload"}
+      436. {"type": "token", "text": " the"}
+      437. {"type": "token", "text": " camera"}
+      438. {"type": "token", "text": "'s"}
+      439. {"type": "token", "text": " client"}
+      440. {"type": "token", "text": " certificate"}
+      441. {"type": "token", "text": " ("}
+      442. {"type": "token", "text": "download"}
+      443. {"type": "token", "text": "able"}
+      444. {"type": "token", "text": " from"}
+      445. {"type": "token", "text": " the"}
+      446. {"type": "token", "text": " camera"}
+      447. {"type": "token", "text": "'s"}
+      448. {"type": "token", "text": " MQTT"}
+      449. {"type": "token", "text": " menu"}
+      450. {"type": "token", "text": "),"}
+      451. {"type": "token", "text": " enter"}
+      452. {"type": "token", "text": " the"}
+      453. {"type": "token", "text": " same"}
+      454. {"type": "token", "text": " credentials"}
+      455. {"type": "token", "text": ","}
+      456. {"type": "token", "text": " and"}
+      457. {"type": "token", "text": " import"}
+      458. {"type": "token", "text": " the"}
+      459. {"type": "token", "text": " pre"}
+      460. {"type": "token", "text": "-built"}
+      461. {"type": "token", "text": " INST"}
+      462. {"type": "token", "text": "AR"}
+      463. {"type": "token", "text": " flows"}
+      464. {"type": "token", "text": " to"}
+      465. {"type": "token", "text": " control"}
+      466. {"type": "token", "text": " every"}
+      467. {"type": "token", "text": " camera"}
+      468. {"type": "token", "text": " function"}
+      469. {"type": "token", "text": "."}
+      470. {"type": "token", "text": "\n\nFor"}
+      471. {"type": "token", "text": " multi"}
+      472. {"type": "token", "text": "-camera"}
+      473. {"type": "token", "text": " setups"}
+      474. {"type": "token", "text": ","}
+      475. {"type": "token", "text": " one"}
+      476. {"type": "token", "text": " camera"}
+      477. {"type": "token", "text": " can"}
+      478. {"type": "token", "text": " act"}
+      479. {"type": "token", "text": " as"}
+      480. {"type": "token", "text": " the"}
+      481. {"type": "token", "text": " broker"}
+      482. {"type": "token", "text": " while"}
+      483. {"type": "token", "text": " others"}
+      484. {"type": "token", "text": " connect"}
+      485. {"type": "token", "text": " as"}
+      486. {"type": "token", "text": " clients"}
+      487. {"type": "token", "text": ","}
+      488. {"type": "token", "text": " so"}
+      489. {"type": "token", "text": " you"}
+      490. {"type": "token", "text": " do"}
+      491. {"type": "token", "text": " not"}
+      492. {"type": "token", "text": " need"}
+      493. {"type": "token", "text": " a"}
+      494. {"type": "token", "text": " separate"}
+      495. {"type": "token", "text": " server"}
+      496. {"type": "token", "text": " at"}
+      497. {"type": "token", "text": " all"}
+      498. {"type": "token", "text": "."}
+      499. {"type": "token", "text": "\n\nUse"}
+      500. {"type": "token", "text": "ful"}
+      501. {"type": "token", "text": " wiki"}
+      502. {"type": "token", "text": " pages"}
+      503. {"type": "token", "text": ":"}
+      504. {"type": "token", "text": "\n-"}
+      505. {"type": "token", "text": " Mos"}
+      506. {"type": "token", "text": "quit"}
+      507. {"type": "token", "text": "to"}
+      508. {"type": "token", "text": " setup"}
+      509. {"type": "token", "text": ":"}
+      510. {"type": "token", "text": " https"}
+      511. {"type": "token", "text": "://"}
+      512. {"type": "token", "text": "wiki"}
+      513. {"type": "token", "text": ".in"}
+      514. {"type": "token", "text": "star"}
+      515. {"type": "token", "text": ".com"}
+      516. {"type": "token", "text": "/en"}
+      517. {"type": "token", "text": "/"}
+      518. {"type": "token", "text": "Advanced"}
+      519. {"type": "token", "text": "_User"}
+      520. {"type": "token", "text": "/"}
+      521. {"type": "token", "text": "INST"}
+      522. {"type": "token", "text": "AR"}
+      523. {"type": "token", "text": "_M"}
+      524. {"type": "token", "text": "Q"}
+      525. {"type": "token", "text": "TT"}
+      526. {"type": "token", "text": "_B"}
+      527. {"type": "token", "text": "roker"}
+      528. {"type": "token", "text": "/M"}
+      529. {"type": "token", "text": "os"}
+      530. {"type": "token", "text": "quit"}
+      531. {"type": "token", "text": "to"}
+      532. {"type": "token", "text": "/"}
+      533. {"type": "token", "text": "\n-"}
+      534. {"type": "token", "text": " Node"}
+      535. {"type": "token", "text": "-"}
+      536. {"type": "token", "text": "RED"}
+      537. {"type": "token", "text": " integration"}
+      538. {"type": "token", "text": ":"}
+      539. {"type": "token", "text": " https"}
+      540. {"type": "token", "text": "://"}
+      541. {"type": "token", "text": "wiki"}
+      542. {"type": "token", "text": ".in"}
+      543. {"type": "token", "text": "star"}
+      544. {"type": "token", "text": ".com"}
+      545. {"type": "token", "text": "/en"}
+      546. {"type": "token", "text": "/"}
+      547. {"type": "token", "text": "Advanced"}
+      548. {"type": "token", "text": "_User"}
+      549. {"type": "token", "text": "/"}
+      550. {"type": "token", "text": "INST"}
+      551. {"type": "token", "text": "AR"}
+      552. {"type": "token", "text": "_M"}
+      553. {"type": "token", "text": "Q"}
+      554. {"type": "token", "text": "TT"}
+      555. {"type": "token", "text": "_B"}
+      556. {"type": "token", "text": "roker"}
+      557. {"type": "token", "text": "/"}
+      558. {"type": "token", "text": "Node"}
+      559. {"type": "token", "text": "-"}
+      560. {"type": "token", "text": "RED"}
+      561. {"type": "token", "text": "/"}
+      562. {"type": "token", "text": "\n-"}
+      563. {"type": "token", "text": " Cloud"}
+      564. {"type": "token", "text": "MQ"}
+      565. {"type": "token", "text": "TT"}
+      566. {"type": "token", "text": " ("}
+      567. {"type": "token", "text": "managed"}
+      568. {"type": "token", "text": " cloud"}
+      569. {"type": "token", "text": " broker"}
+      570. {"type": "token", "text": "):"}
+      571. {"type": "token", "text": " https"}
+      572. {"type": "token", "text": "://"}
+      573. {"type": "token", "text": "wiki"}
+      574. {"type": "token", "text": ".in"}
+      575. {"type": "token", "text": "star"}
+      576. {"type": "token", "text": ".com"}
+      577. {"type": "token", "text": "/en"}
+      578. {"type": "token", "text": "/"}
+      579. {"type": "token", "text": "Advanced"}
+      580. {"type": "token", "text": "_User"}
+      581. {"type": "token", "text": "/"}
+      582. {"type": "token", "text": "INST"}
+      583. {"type": "token", "text": "AR"}
+      584. {"type": "token", "text": "_M"}
+      585. {"type": "token", "text": "Q"}
+      586. {"type": "token", "text": "TT"}
+      587. {"type": "token", "text": "_B"}
+      588. {"type": "token", "text": "roker"}
+      589. {"type": "token", "text": "/"}
+      590. {"type": "token", "text": "Cloud"}
+      591. {"type": "token", "text": "_M"}
+      592. {"type": "token", "text": "Q"}
+      593. {"type": "token", "text": "TT"}
+      594. {"type": "token", "text": "/"}
+      595. {"type": "token", "text": "\n-"}
+      596. {"type": "token", "text": " Home"}
+      597. {"type": "token", "text": "y"}
+      598. {"type": "token", "text": " MQTT"}
+      599. {"type": "token", "text": " client"}
+      600. {"type": "token", "text": ":"}
+      601. {"type": "token", "text": " https"}
+      602. {"type": "token", "text": "://"}
+      603. {"type": "token", "text": "wiki"}
+      604. {"type": "token", "text": ".in"}
+      605. {"type": "token", "text": "star"}
+      606. {"type": "token", "text": ".com"}
+      607. {"type": "token", "text": "/en"}
+      608. {"type": "token", "text": "/"}
+      609. {"type": "token", "text": "Advanced"}
+      610. {"type": "token", "text": "_User"}
+      611. {"type": "token", "text": "/"}
+      612. {"type": "token", "text": "INST"}
+      613. {"type": "token", "text": "AR"}
+      614. {"type": "token", "text": "_M"}
+      615. {"type": "token", "text": "Q"}
+      616. {"type": "token", "text": "TT"}
+      617. {"type": "token", "text": "_B"}
+      618. {"type": "token", "text": "roker"}
+      619. {"type": "token", "text": "/A"}
+      620. {"type": "token", "text": "th"}
+      621. {"type": "token", "text": "om"}
+      622. {"type": "token", "text": "_H"}
+      623. {"type": "token", "text": "ome"}
+      624. {"type": "token", "text": "y"}
+      625. {"type": "token", "text": "_M"}
+      626. {"type": "token", "text": "Q"}
+      627. {"type": "token", "text": "TT"}
+      628. {"type": "token", "text": "_Client"}
+      629. {"type": "token", "text": "/"}
+      630. {"type": "done", "text": "Based on the INSTAR wiki, here is how you configure an MQTT broker for your INSTAR camera. There are two main approaches:\n\n1. Use an external MQTT broker (e.g. Mosquitto, CloudMQTT) and connect your camera as a client.\n2. Use one of your INSTAR cameras as the broker itself (for multi-camera setups).\n\nMost tutorials in the wiki focus on the first approach, using the open-source Mosquitto broker. Here is the general workflow:\n\nStep 1 – Install and run a broker\n\nThe wiki recommends installing Eclipse Mosquitto via Docker. You create three persistent directories (config, data, log), write a mosquitto.conf that enables persistence and file logging, then run the container with:\n\nsudo docker run -ti -p 1883:1883 -p 9001:9001 -v /opt/mosquitto/config:/mosquitto/config -v /opt/mosquitto/data:/mosquitto/data -v /opt/mosquitto/log:/mosquitto/log eclipse-mosquitto\n\nPort 1883 is the standard MQTT port; port 9001 is optional (for WebSocket clients).\n\nStep 2 – Add user authentication\n\nInside the running container, generate a password file:\nmosquitto_passwd -c /mosquitto/config/passwd.txt <your_username>\n\nThen edit mosquitto.conf to add:\nallow_anonymous false\npassword_file /mosquitto/config/passwd.txt\n\nRestart the container.\n\nStep 3 – Connect the camera\n\nOpen your camera's Web UI and go to the MQTT Broker Configuration page. Enter:\n- The IP address of the machine running your broker\n- The MQTT port (default 1883)\n- The username and password you created (e.g. admin / your-password)\n\nSave the settings. The camera will now publish and subscribe on the broker.\n\nStep 4 (optional) – Use a client application\n\nYou can then connect tools like Node-RED, Homey, or custom scripts to the same broker. In Node-RED you add an MQTT broker node pointing at the broker IP and port, upload the camera's client certificate (downloadable from the camera's MQTT menu), enter the same credentials, and import the pre-built INSTAR flows to control every camera function.\n\nFor multi-camera setups, one camera can act as the broker while others connect as clients, so you do not need a separate server at all.\n\nUseful wiki pages:\n- Mosquitto setup: https://wiki.instar.com/en/Advanced_User/INSTAR_MQTT_Broker/Mosquitto/\n- Node-RED integration: https://wiki.instar.com/en/Advanced_User/INSTAR_MQTT_Broker/Node-RED/\n- CloudMQTT (managed cloud broker): https://wiki.instar.com/en/Advanced_User/INSTAR_MQTT_Broker/Cloud_MQTT/\n- Homey MQTT client: https://wiki.instar.com/en/Advanced_User/INSTAR_MQTT_Broker/Athom_Homey_MQTT_Client/"}
+    answer:
+      Based on the INSTAR wiki, here is how you configure an MQTT broker for your INSTAR camera. There are two main approaches:
+      
+      1. Use an external MQTT broker (e.g. Mosquitto, CloudMQTT) and connect your camera as a client.
+      2. Use one of your INSTAR cameras as the broker itself (for multi-camera setups).
+      
+      Most tutorials in the wiki focus on the first approach, using the open-source Mosquitto broker. Here is the general workflow:
+      
+      Step 1 – Install and run a broker
+      
+      The wiki recommends installing Eclipse Mosquitto via Docker. You create three persistent directories (config, data, log), write a mosquitto.conf that enables persistence and file logging, then run the container with:
+      
+      sudo docker run -ti -p 1883:1883 -p 9001:9001 -v /opt/mosquitto/config:/mosquitto/config -v /opt/mosquitto/data:/mosquitto/data -v /opt/mosquitto/log:/mosquitto/log eclipse-mosquitto
+      
+      Port 1883 is the standard MQTT port; port 9001 is optional (for WebSocket clients).
+      
+      Step 2 – Add user authentication
+      
+      Inside the running container, generate a password file:
+      mosquitto_passwd -c /mosquitto/config/passwd.txt <your_username>
+      
+      Then edit mosquitto.conf to add:
+      allow_anonymous false
+      password_file /mosquitto/config/passwd.txt
+      
+      Restart the container.
+      
+      Step 3 – Connect the camera
+      
+      Open your camera's Web UI and go to the MQTT Broker Configuration page. Enter:
+      - The IP address of the machine running your broker
+      - The MQTT port (default 1883)
+      - The username and password you created (e.g. admin / your-password)
+      
+      Save the settings. The camera will now publish and subscribe on the broker.
+      
+      Step 4 (optional) – Use a client application
+      
+      You can then connect tools like Node-RED, Homey, or custom scripts to the same broker. In Node-RED you add an MQTT broker node pointing at the broker IP and port, upload the camera's client certificate (downloadable from the camera's MQTT menu), enter the same credentials, and import the pre-built INSTAR flows to control every camera function.
+      
+      For multi-camera setups, one camera can act as the broker while others connect as clients, so you do not need a separate server at all.
+      
+      Useful wiki pages:
+      - Mosquitto setup: https://wiki.instar.com/en/Advanced_User/INSTAR_MQTT_Broker/Mosquitto/
+      - Node-RED integration: https://wiki.instar.com/en/Advanced_User/INSTAR_MQTT_Broker/Node-RED/
+      - CloudMQTT (managed cloud broker): https://wiki.instar.com/en/Advanced_User/INSTAR_MQTT_Broker/Cloud_MQTT/
+      - Homey MQTT client: https://wiki.instar.com/en/Advanced_User/INSTAR_MQTT_Broker/Athom_Homey_MQTT_Client/
+
+    cross-check:
+      terminal:      python=done  go=done
+      answer chars:  python=3114  go=2514
+      citations:     python=5  go=4  (want ≥1 both)
+
+== Q (DE): Wie richte ich den INSTAR MQTT-Broker ein? ==
+
+--- python (110.3 s) — terminal: done ---
+    event stream:
+      1. {"type": "status", "code": "thinking"}
+      2. {"type": "status", "code": "search"}
+      3. {"type": "status", "code": "search"}
+      4. {"type": "status", "code": "search"}
+      5. {"type": "status", "code": "search"}
+      6. {"type": "status", "code": "search"}
+      7. {"type": "token", "text": "Die"}
+      8. {"type": "token", "text": " Einrichtung"}
+      9. {"type": "token", "text": " des"}
+      10. {"type": "token", "text": " INST"}
+      11. {"type": "token", "text": "AR"}
+      12. {"type": "token", "text": " MQTT"}
+      13. {"type": "token", "text": "-B"}
+      14. {"type": "token", "text": "ro"}
+      15. {"type": "token", "text": "kers"}
+      16. {"type": "token", "text": " läuft"}
+      17. {"type": "token", "text": " in"}
+      18. {"type": "token", "text": " zwei"}
+      19. {"type": "token", "text": " Sch"}
+      20. {"type": "token", "text": "ritten"}
+      21. {"type": "token", "text": ":"}
+      22. {"type": "token", "text": " erst"}
+      23. {"type": "token", "text": " die"}
+      24. {"type": "token", "text": " MQTT"}
+      25. {"type": "token", "text": "-F"}
+      26. {"type": "token", "text": "unk"}
+      27. {"type": "token", "text": "tion"}
+      28. {"type": "token", "text": " auf"}
+      29. {"type": "token", "text": " der"}
+      30. {"type": "token", "text": " Kamera"}
+      31. {"type": "token", "text": " aktivieren"}
+      32. {"type": "token", "text": ","}
+      33. {"type": "token", "text": " dann"}
+      34. {"type": "token", "text": " die"}
+      35. {"type": "token", "text": " Topics"}
+      36. {"type": "token", "text": " nutzen"}
+      37. {"type": "token", "text": ","}
+      38. {"type": "token", "text": " um"}
+      39. {"type": "token", "text": " die"}
+      40. {"type": "token", "text": " Kamera"}
+      41. {"type": "token", "text": " zu"}
+      42. {"type": "token", "text": " ste"}
+      43. {"type": "token", "text": "uern"}
+      44. {"type": "token", "text": "."}
+      45. {"type": "token", "text": "\n\n1"}
+      46. {"type": "token", "text": "."}
+      47. {"type": "token", "text": " MQTT"}
+      48. {"type": "token", "text": " auf"}
+      49. {"type": "token", "text": " der"}
+      50. {"type": "token", "text": " Kamera"}
+      51. {"type": "token", "text": " aktivieren"}
+      52. {"type": "token", "text": "\nDer"}
+      53. {"type": "token", "text": " MQTT"}
+      54. {"type": "token", "text": "-D"}
+      55. {"type": "token", "text": "ienst"}
+      56. {"type": "token", "text": " ist"}
+      57. {"type": "token", "text": " standard"}
+      58. {"type": "token", "text": "mäßig"}
+      59. {"type": "token", "text": " deaktiv"}
+      60. {"type": "token", "text": "iert"}
+      61. {"type": "token", "text": "."}
+      62. {"type": "token", "text": " In"}
+      63. {"type": "token", "text": " der"}
+      64. {"type": "token", "text": " Web"}
+      65. {"type": "token", "text": "-O"}
+      66. {"type": "token", "text": "ber"}
+      67. {"type": "token", "text": "fläche"}
+      68. {"type": "token", "text": " der"}
+      69. {"type": "token", "text": " Kamera"}
+      70. {"type": "token", "text": " ("}
+      71. {"type": "token", "text": "bei"}
+      72. {"type": "token", "text": " den"}
+      73. {"type": "token", "text": " F"}
+      74. {"type": "token", "text": "HD"}
+      75. {"type": "token", "text": "-"}
+      76. {"type": "token", "text": "Mod"}
+      77. {"type": "token", "text": "ellen"}
+      78. {"type": "token", "text": " im"}
+      79. {"type": "token", "text": " Menü"}
+      80. {"type": "token", "text": " Netzwerk"}
+      81. {"type": "token", "text": ","}
+      82. {"type": "token", "text": " bei"}
+      83. {"type": "token", "text": " den"}
+      84. {"type": "token", "text": " W"}
+      85. {"type": "token", "text": "Q"}
+      86. {"type": "token", "text": "HD"}
+      87. {"type": "token", "text": "-"}
+      88. {"type": "token", "text": "Mod"}
+      89. {"type": "token", "text": "ellen"}
+      90. {"type": "token", "text": " im"}
+      91. {"type": "token", "text": " Sm"}
+      92. {"type": "token", "text": "arth"}
+      93. {"type": "token", "text": "ome"}
+      94. {"type": "token", "text": "-Men"}
+      95. {"type": "token", "text": "ü"}
+      96. {"type": "token", "text": ")"}
+      97. {"type": "token", "text": " öffnen"}
+      98. {"type": "token", "text": " Sie"}
+      99. {"type": "token", "text": " den"}
+      100. {"type": "token", "text": " Bereich"}
+      101. {"type": "token", "text": " MQTT"}
+      102. {"type": "token", "text": " und"}
+      103. {"type": "token", "text": " sch"}
+      104. {"type": "token", "text": "alten"}
+      105. {"type": "token", "text": " dort"}
+      106. {"type": "token", "text": " den"}
+      107. {"type": "token", "text": " Broker"}
+      108. {"type": "token", "text": " ein"}
+      109. {"type": "token", "text": "."}
+      110. {"type": "token", "text": " Die"}
+      111. {"type": "token", "text": " wichtigsten"}
+      112. {"type": "token", "text": " Einstellungen"}
+      113. {"type": "token", "text": ":"}
+      114. {"type": "token", "text": "\n\n-"}
+      115. {"type": "token", "text": " Ex"}
+      116. {"type": "token", "text": "tern"}
+      117. {"type": "token", "text": "en"}
+      118. {"type": "token", "text": " MQTT"}
+      119. {"type": "token", "text": " Broker"}
+      120. {"type": "token", "text": " verwenden"}
+      121. {"type": "token", "text": ":"}
+      122. {"type": "token", "text": " Standard"}
+      123. {"type": "token", "text": "mäßig"}
+      124. {"type": "token", "text": " nutzt"}
+      125. {"type": "token", "text": " die"}
+      126. {"type": "token", "text": " Kamera"}
+      127. {"type": "token", "text": " den"}
+      128. {"type": "token", "text": " intern"}
+      129. {"type": "token", "text": "en"}
+      130. {"type": "token", "text": " Broker"}
+      131. {"type": "token", "text": " auf"}
+      132. {"type": "token", "text": " 1"}
+      133. {"type": "token", "text": "2"}
+      134. {"type": "token", "text": "7"}
+      135. {"type": "token", "text": "."}
+      136. {"type": "token", "text": "0"}
+      137. {"type": "token", "text": "."}
+      138. {"type": "token", "text": "0"}
+      139. {"type": "token", "text": "."}
+      140. {"type": "token", "text": "1"}
+      141. {"type": "token", "text": " ("}
+      142. {"type": "token", "text": "die"}
+      143. {"type": "token", "text": " Kamera"}
+      144. {"type": "token", "text": " ist"}
+      145. {"type": "token", "text": " dann"}
+      146. {"type": "token", "text": " selbst"}
+      147. {"type": "token", "text": " der"}
+      148. {"type": "token", "text": " Broker"}
+      149. {"type": "token", "text": ")."}
+      150. {"type": "token", "text": " Wenn"}
+      151. {"type": "token", "text": " Sie"}
+      152. {"type": "token", "text": " stat"}
+      153. {"type": "token", "text": "td"}
+      154. {"type": "token", "text": "essen"}
+      155. {"type": "token", "text": " einen"}
+      156. {"type": "token", "text": " externen"}
+      157. {"type": "token", "text": " Broker"}
+      158. {"type": "token", "text": " ("}
+      159. {"type": "token", "text": "z"}
+      160. {"type": "token", "text": "."}
+      161. {"type": "token", "text": " B"}
+      162. {"type": "token", "text": "."}
+      163. {"type": "token", "text": " Mos"}
+      164. {"type": "token", "text": "quit"}
+      165. {"type": "token", "text": "to"}
+      166. {"type": "token", "text": ","}
+      167. {"type": "token", "text": " Hive"}
+      168. {"type": "token", "text": "MQ"}
+      169. {"type": "token", "text": " oder"}
+      170. {"type": "token", "text": " Cloud"}
+      171. {"type": "token", "text": "MQ"}
+      172. {"type": "token", "text": "TT"}
+      173. {"type": "token", "text": ")"}
+      174. {"type": "token", "text": " bet"}
+      175. {"type": "token", "text": "reiben"}
+      176. {"type": "token", "text": " möchten"}
+      177. {"type": "token", "text": ","}
+      178. {"type": "token", "text": " aktivieren"}
+      179. {"type": "token", "text": " Sie"}
+      180. {"type": "token", "text": " diese"}
+      181. {"type": "token", "text": " Option"}
+      182. {"type": "token", "text": " und"}
+      183. {"type": "token", "text": " geben"}
+      184. {"type": "token", "text": " Sie"}
+      185. {"type": "token", "text": " die"}
+      186. {"type": "token", "text": " Adresse"}
+      187. {"type": "token", "text": " des"}
+      188. {"type": "token", "text": " Servers"}
+      189. {"type": "token", "text": " ein"}
+      190. {"type": "token", "text": "."}
+      191. {"type": "token", "text": "\n-"}
+      192. {"type": "token", "text": " MQTT"}
+      193. {"type": "token", "text": " Server"}
+      194. {"type": "token", "text": " Port"}
+      195. {"type": "token", "text": ":"}
+      196. {"type": "token", "text": " Standard"}
+      197. {"type": "token", "text": " 1"}
+      198. {"type": "token", "text": "8"}
+      199. {"type": "token", "text": "8"}
+      200. {"type": "token", "text": "3"}
+      201. {"type": "token", "text": " ("}
+      202. {"type": "token", "text": "ohne"}
+      203. {"type": "token", "text": " TLS"}
+      204. {"type": "token", "text": ")."}
+      205. {"type": "token", "text": "\n-"}
+      206. {"type": "token", "text": " MQTT"}
+      207. {"type": "token", "text": " Server"}
+      208. {"type": "token", "text": " Port"}
+      209. {"type": "token", "text": " ("}
+      210. {"type": "token", "text": "SSL"}
+      211. {"type": "token", "text": "):"}
+      212. {"type": "token", "text": " Standard"}
+      213. {"type": "token", "text": " 8"}
+      214. {"type": "token", "text": "8"}
+      215. {"type": "token", "text": "8"}
+      216. {"type": "token", "text": "3"}
+      217. {"type": "token", "text": " ("}
+      218. {"type": "token", "text": "mit"}
+      219. {"type": "token", "text": " TLS"}
+      220. {"type": "token", "text": ")."}
+      221. {"type": "token", "text": "\n-"}
+      222. {"type": "token", "text": " Authent"}
+      223. {"type": "token", "text": "ifiz"}
+      224. {"type": "token", "text": "ierung"}
+      225. {"type": "token", "text": ":"}
+      226. {"type": "token", "text": " Muss"}
+      227. {"type": "token", "text": " aktiv"}
+      228. {"type": "token", "text": "iert"}
+      229. {"type": "token", "text": " sein"}
+      230. {"type": "token", "text": ","}
+      231. {"type": "token", "text": " wenn"}
+      232. {"type": "token", "text": " die"}
+      233. {"type": "token", "text": " Kamera"}
+      234. {"type": "token", "text": " selbst"}
+      235. {"type": "token", "text": " als"}
+      236. {"type": "token", "text": " Broker"}
+      237. {"type": "token", "text": " läuft"}
+      238. {"type": "token", "text": "."}
+      239. {"type": "token", "text": " Wenn"}
+      240. {"type": "token", "text": " die"}
+      241. {"type": "token", "text": " Kamera"}
+      242. {"type": "token", "text": " nur"}
+      243. {"type": "token", "text": " als"}
+      244. {"type": "token", "text": " Client"}
+      245. {"type": "token", "text": " an"}
+      246. {"type": "token", "text": " einen"}
+      247. {"type": "token", "text": " frem"}
+      248. {"type": "token", "text": "den"}
+      249. {"type": "token", "text": " Broker"}
+      250. {"type": "token", "text": " an"}
+      251. {"type": "token", "text": "geschlossen"}
+      252. {"type": "token", "text": " wird"}
+      253. {"type": "token", "text": ","}
+      254. {"type": "token", "text": " kann"}
+      255. {"type": "token", "text": " sie"}
+      256. {"type": "token", "text": " optional"}
+      257. {"type": "token", "text": " deaktiv"}
+      258. {"type": "token", "text": "iert"}
+      259. {"type": "token", "text": " werden"}
+      260. {"type": "token", "text": "."}
+      261. {"type": "token", "text": "\n-"}
+      262. {"type": "token", "text": " Benutzer"}
+      263. {"type": "token", "text": "name"}
+      264. {"type": "token", "text": " und"}
+      265. {"type": "token", "text": " Kenn"}
+      266. {"type": "token", "text": "wort"}
+      267. {"type": "token", "text": ":"}
+      268. {"type": "token", "text": " max"}
+      269. {"type": "token", "text": "."}
+      270. {"type": "token", "text": " 3"}
+      271. {"type": "token", "text": "0"}
+      272. {"type": "token", "text": " Zeichen"}
+      273. {"type": "token", "text": ","}
+      274. {"type": "token", "text": " al"}
+      275. {"type": "token", "text": "phan"}
+      276. {"type": "token", "text": "umer"}
+      277. {"type": "token", "text": "isch"}
+      278. {"type": "token", "text": ";"}
+      279. {"type": "token", "text": " erlaubt"}
+      280. {"type": "token", "text": " sind"}
+      281. {"type": "token", "text": " die"}
+      282. {"type": "token", "text": " Sonder"}
+      283. {"type": "token", "text": "zeichen"}
+      284. {"type": "token", "text": " !"}
+      285. {"type": "token", "text": " #"}
+      286. {"type": "token", "text": " ("}
+      287. {"type": "token", "text": " )"}
+      288. {"type": "token", "text": " *"}
+      289. {"type": "token", "text": " -"}
+      290. {"type": "token", "text": " ."}
+      291. {"type": "token", "text": " /"}
+      292. {"type": "token", "text": " ?"}
+      293. {"type": "token", "text": " @"}
+      294. {"type": "token", "text": " ["}
+      295. {"type": "token", "text": " ]"}
+      296. {"type": "token", "text": " ^"}
+      297. {"type": "token", "text": " _"}
+      298. {"type": "token", "text": " {"}
+      299. {"type": "token", "text": " |"}
+      300. {"type": "token", "text": " }"}
+      301. {"type": "token", "text": " <,"}
+      302. {"type": "token", "text": " nicht"}
+      303. {"type": "token", "text": " erlaubt"}
+      304. {"type": "token", "text": " sind"}
+      305. {"type": "token", "text": " z"}
+      306. {"type": "token", "text": "."}
+      307. {"type": "token", "text": " B"}
+      308. {"type": "token", "text": "."}
+      309. {"type": "token", "text": " ä"}
+      310. {"type": "token", "text": " ö"}
+      311. {"type": "token", "text": " ü"}
+      312. {"type": "token", "text": ","}
+      313. {"type": "token", "text": " An"}
+      314. {"type": "token", "text": "führ"}
+      315. {"type": "token", "text": "ungs"}
+      316. {"type": "token", "text": "zeichen"}
+      317. {"type": "token", "text": ","}
+      318. {"type": "token", "text": " Kom"}
+      319. {"type": "token", "text": "ma"}
+      320. {"type": "token", "text": ","}
+      321. {"type": "token", "text": " $"}
+      322. {"type": "token", "text": " %"}
+      323. {"type": "token", "text": " +"}
+      324. {"type": "token", "text": " und"}
+      325. {"type": "token", "text": " ähnliche"}
+      326. {"type": "token", "text": "."}
+      327. {"type": "token", "text": "\n-"}
+      328. {"type": "token", "text": " Z"}
+      329. {"type": "token", "text": "ert"}
+      330. {"type": "token", "text": "ifik"}
+      331. {"type": "token", "text": "at"}
+      332. {"type": "token", "text": ":"}
+      333. {"type": "token", "text": " Für"}
+      334. {"type": "token", "text": " TLS"}
+      335. {"type": "token", "text": "-"}
+      336. {"type": "token", "text": "Ver"}
+      337. {"type": "token", "text": "bind"}
+      338. {"type": "token", "text": "ungen"}
+      339. {"type": "token", "text": " können"}
+      340. {"type": "token", "text": " Sie"}
+      341. {"type": "token", "text": " das"}
+      342. {"type": "token", "text": " Server"}
+      343. {"type": "token", "text": "z"}
+      344. {"type": "token", "text": "ert"}
+      345. {"type": "token", "text": "ifik"}
+      346. {"type": "token", "text": "at"}
+      347. {"type": "token", "text": " der"}
+      348. {"type": "token", "text": " Kamera"}
+      349. {"type": "token", "text": " herunterladen"}
+      350. {"type": "token", "text": " und"}
+      351. {"type": "token", "text": " bei"}
+      352. {"type": "token", "text": " Bedarf"}
+      353. {"type": "token", "text": " ein"}
+      354. {"type": "token", "text": " eigenes"}
+      355. {"type": "token", "text": " CA"}
+      356. {"type": "token", "text": "-Z"}
+      357. {"type": "token", "text": "ert"}
+      358. {"type": "token", "text": "ifik"}
+      359. {"type": "token", "text": "at"}
+      360. {"type": "token", "text": " hoch"}
+      361. {"type": "token", "text": "laden"}
+      362. {"type": "token", "text": "."}
+      363. {"type": "token", "text": "\n\n2"}
+      364. {"type": "token", "text": "."}
+      365. {"type": "token", "text": " Die"}
+      366. {"type": "token", "text": " Kamera"}
+      367. {"type": "token", "text": " per"}
+      368. {"type": "token", "text": " MQTT"}
+      369. {"type": "token", "text": " ste"}
+      370. {"type": "token", "text": "uern"}
+      371. {"type": "token", "text": "\nJ"}
+      372. {"type": "token", "text": "eder"}
+      373. {"type": "token", "text": " CGI"}
+      374. {"type": "token", "text": "-B"}
+      375. {"type": "token", "text": "ef"}
+      376. {"type": "token", "text": "ehl"}
+      377. {"type": "token", "text": " entspricht"}
+      378. {"type": "token", "text": " einem"}
+      379. {"type": "token", "text": " MQTT"}
+      380. {"type": "token", "text": "-"}
+      381. {"type": "token", "text": "Topic"}
+      382. {"type": "token", "text": "."}
+      383. {"type": "token", "text": " Um"}
+      384. {"type": "token", "text": " eine"}
+      385. {"type": "token", "text": " Kamera"}
+      386. {"type": "token", "text": " anzus"}
+      387. {"type": "token", "text": "prechen"}
+      388. {"type": "token", "text": ","}
+      389. {"type": "token", "text": " stellen"}
+      390. {"type": "token", "text": " Sie"}
+      391. {"type": "token", "text": " inst"}
+      392. {"type": "token", "text": "ar"}
+      393. {"type": "token", "text": "/"}
+      394. {"type": "token", "text": " vor"}
+      395. {"type": "token", "text": "an"}
+      396. {"type": "token", "text": " und"}
+      397. {"type": "token", "text": " wählen"}
+      398. {"type": "token", "text": " dann"}
+      399. {"type": "token", "text": ":"}
+      400. {"type": "token", "text": "\n-"}
+      401. {"type": "token", "text": " /"}
+      402. {"type": "token", "text": "local"}
+      403. {"type": "token", "text": "/"}
+      404. {"type": "token", "text": " für"}
+      405. {"type": "token", "text": " die"}
+      406. {"type": "token", "text": " Kamera"}
+      407. {"type": "token", "text": ","}
+      408. {"type": "token", "text": " auf"}
+      409. {"type": "token", "text": " der"}
+      410. {"type": "token", "text": " der"}
+      411. {"type": "token", "text": " Broker"}
+      412. {"type": "token", "text": " läuft"}
+      413. {"type": "token", "text": "\n-"}
+      414. {"type": "token", "text": " die"}
+      415. {"type": "token", "text": " LAN"}
+      416. {"type": "token", "text": "-M"}
+      417. {"type": "token", "text": "AC"}
+      418. {"type": "token", "text": "-"}
+      419. {"type": "token", "text": "Adresse"}
+      420. {"type": "token", "text": " ("}
+      421. {"type": "token", "text": "ohne"}
+      422. {"type": "token", "text": " Dopp"}
+      423. {"type": "token", "text": "elp"}
+      424. {"type": "token", "text": "unkte"}
+      425. {"type": "token", "text": "),"}
+      426. {"type": "token", "text": " z"}
+      427. {"type": "token", "text": "."}
+      428. {"type": "token", "text": " B"}
+      429. {"type": "token", "text": "."}
+      430. {"type": "token", "text": " /"}
+      431. {"type": "token", "text": "1"}
+      432. {"type": "token", "text": "0"}
+      433. {"type": "token", "text": "D"}
+      434. {"type": "token", "text": "1"}
+      435. {"type": "token", "text": "DC"}
+      436. {"type": "token", "text": "2"}
+      437. {"type": "token", "text": "1"}
+      438. {"type": "token", "text": "8"}
+      439. {"type": "token", "text": "F"}
+      440. {"type": "token", "text": "9"}
+      441. {"type": "token", "text": "6"}
+      442. {"type": "token", "text": "/"}
+      443. {"type": "token", "text": " für"}
+      444. {"type": "token", "text": " eine"}
+      445. {"type": "token", "text": " bestimmte"}
+      446. {"type": "token", "text": " Kamera"}
+      447. {"type": "token", "text": "\n-"}
+      448. {"type": "token", "text": " /"}
+      449. {"type": "token", "text": "all"}
+      450. {"type": "token", "text": "/"}
+      451. {"type": "token", "text": " für"}
+      452. {"type": "token", "text": " alle"}
+      453. {"type": "token", "text": " Kam"}
+      454. {"type": "token", "text": "eras"}
+      455. {"type": "token", "text": " im"}
+      456. {"type": "token", "text": " MQTT"}
+      457. {"type": "token", "text": "-"}
+      458. {"type": "token", "text": "Netz"}
+      459. {"type": "token", "text": "\n\nBe"}
+      460. {"type": "token", "text": "ispiel"}
+      461. {"type": "token", "text": ":"}
+      462. {"type": "token", "text": " Den"}
+      463. {"type": "token", "text": " Bewegung"}
+      464. {"type": "token", "text": "ser"}
+      465. {"type": "token", "text": "k"}
+      466. {"type": "token", "text": "ennung"}
+      467. {"type": "token", "text": "sb"}
+      468. {"type": "token", "text": "ereich"}
+      469. {"type": "token", "text": " 1"}
+      470. {"type": "token", "text": " zu"}
+      471. {"type": "token", "text": " sch"}
+      472. {"type": "token", "text": "alten"}
+      473. {"type": "token", "text": ","}
+      474. {"type": "token", "text": " ist"}
+      475. {"type": "token", "text": " das"}
+      476. {"type": "token", "text": " Topic"}
+      477. {"type": "token", "text": " alarm"}
+      478. {"type": "token", "text": "/"}
+      479. {"type": "token", "text": "area"}
+      480. {"type": "token", "text": "1"}
+      481. {"type": "token", "text": "/"}
+      482. {"type": "token", "text": "enable"}
+      483. {"type": "token", "text": " mit"}
+      484. {"type": "token", "text": " der"}
+      485. {"type": "token", "text": " Payload"}
+      486. {"type": "token", "text": " {\""}
+      487. {"type": "token", "text": "val"}
+      488. {"type": "token", "text": "\":"}
+      489. {"type": "token", "text": " \""}
+      490. {"type": "token", "text": "1"}
+      491. {"type": "token", "text": "\"}"}
+      492. {"type": "token", "text": " bzw"}
+      493. {"type": "token", "text": "."}
+      494. {"type": "token", "text": " {\""}
+      495. {"type": "token", "text": "val"}
+      496. {"type": "token", "text": "\":"}
+      497. {"type": "token", "text": " \""}
+      498. {"type": "token", "text": "0"}
+      499. {"type": "token", "text": "\"}"}
+      500. {"type": "token", "text": ":"}
+      501. {"type": "token", "text": "\ninst"}
+      502. {"type": "token", "text": "ar"}
+      503. {"type": "token", "text": "/local"}
+      504. {"type": "token", "text": "/al"}
+      505. {"type": "token", "text": "arm"}
+      506. {"type": "token", "text": "/"}
+      507. {"type": "token", "text": "area"}
+      508. {"type": "token", "text": "1"}
+      509. {"type": "token", "text": "/"}
+      510. {"type": "token", "text": "enable"}
+      511. {"type": "token", "text": "\ninst"}
+      512. {"type": "token", "text": "ar"}
+      513. {"type": "token", "text": "/"}
+      514. {"type": "token", "text": "1"}
+      515. {"type": "token", "text": "0"}
+      516. {"type": "token", "text": "D"}
+      517. {"type": "token", "text": "1"}
+      518. {"type": "token", "text": "DC"}
+      519. {"type": "token", "text": "2"}
+      520. {"type": "token", "text": "1"}
+      521. {"type": "token", "text": "8"}
+      522. {"type": "token", "text": "F"}
+      523. {"type": "token", "text": "9"}
+      524. {"type": "token", "text": "6"}
+      525. {"type": "token", "text": "/al"}
+      526. {"type": "token", "text": "arm"}
+      527. {"type": "token", "text": "/"}
+      528. {"type": "token", "text": "area"}
+      529. {"type": "token", "text": "1"}
+      530. {"type": "token", "text": "/"}
+      531. {"type": "token", "text": "enable"}
+      532. {"type": "token", "text": "\ninst"}
+      533. {"type": "token", "text": "ar"}
+      534. {"type": "token", "text": "/all"}
+      535. {"type": "token", "text": "/al"}
+      536. {"type": "token", "text": "arm"}
+      537. {"type": "token", "text": "/"}
+      538. {"type": "token", "text": "area"}
+      539. {"type": "token", "text": "1"}
+      540. {"type": "token", "text": "/"}
+      541. {"type": "token", "text": "enable"}
+      542. {"type": "token", "text": "\n\nNach"}
+      543. {"type": "token", "text": " dem"}
+      544. {"type": "token", "text": " Send"}
+      545. {"type": "token", "text": "en"}
+      546. {"type": "token", "text": " eines"}
+      547. {"type": "token", "text": " Bef"}
+      548. {"type": "token", "text": "eh"}
+      549. {"type": "token", "text": "ls"}
+      550. {"type": "token", "text": " ant"}
+      551. {"type": "token", "text": "wort"}
+      552. {"type": "token", "text": "et"}
+      553. {"type": "token", "text": " die"}
+      554. {"type": "token", "text": " Kamera"}
+      555. {"type": "token", "text": " über"}
+      556. {"type": "token", "text": " ein"}
+      557. {"type": "token", "text": " Status"}
+      558. {"type": "token", "text": "-"}
+      559. {"type": "token", "text": "Topic"}
+      560. {"type": "token", "text": ","}
+      561. {"type": "token", "text": " z"}
+      562. {"type": "token", "text": "."}
+      563. {"type": "token", "text": " B"}
+      564. {"type": "token", "text": "."}
+      565. {"type": "token", "text": " inst"}
+      566. {"type": "token", "text": "ar"}
+      567. {"type": "token", "text": "/local"}
+      568. {"type": "token", "text": "/status"}
+      569. {"type": "token", "text": "/al"}
+      570. {"type": "token", "text": "arm"}
+      571. {"type": "token", "text": "/"}
+      572. {"type": "token", "text": "area"}
+      573. {"type": "token", "text": "1"}
+      574. {"type": "token", "text": "/"}
+      575. {"type": "token", "text": "enable"}
+      576. {"type": "token", "text": "."}
+      577. {"type": "token", "text": "\n\n3"}
+      578. {"type": "token", "text": "."}
+      579. {"type": "token", "text": " Weiter"}
+      580. {"type": "token", "text": "führende"}
+      581. {"type": "token", "text": " An"}
+      582. {"type": "token", "text": "leitungen"}
+      583. {"type": "token", "text": " im"}
+      584. {"type": "token", "text": " Wiki"}
+      585. {"type": "token", "text": "\n-"}
+      586. {"type": "token", "text": " F"}
+      587. {"type": "token", "text": "HD"}
+      588. {"type": "token", "text": " Web"}
+      589. {"type": "token", "text": "UI"}
+      590. {"type": "token", "text": " MQTT"}
+      591. {"type": "token", "text": ":"}
+      592. {"type": "token", "text": " https"}
+      593. {"type": "token", "text": "://"}
+      594. {"type": "token", "text": "wiki"}
+      595. {"type": "token", "text": ".in"}
+      596. {"type": "token", "text": "star"}
+      597. {"type": "token", "text": ".com"}
+      598. {"type": "token", "text": "/de"}
+      599. {"type": "token", "text": "/Web"}
+      600. {"type": "token", "text": "_User"}
+      601. {"type": "token", "text": "_Interface"}
+      602. {"type": "token", "text": "/"}
+      603. {"type": "token", "text": "1"}
+      604. {"type": "token", "text": "0"}
+      605. {"type": "token", "text": "8"}
+      606. {"type": "token", "text": "0"}
+      607. {"type": "token", "text": "p"}
+      608. {"type": "token", "text": "_S"}
+      609. {"type": "token", "text": "erie"}
+      610. {"type": "token", "text": "/"}
+      611. {"type": "token", "text": "Netz"}
+      612. {"type": "token", "text": "werk"}
+      613. {"type": "token", "text": "/M"}
+      614. {"type": "token", "text": "Q"}
+      615. {"type": "token", "text": "TT"}
+      616. {"type": "token", "text": "/"}
+      617. {"type": "token", "text": "\n-"}
+      618. {"type": "token", "text": " Ex"}
+      619. {"type": "token", "text": "tern"}
+      620. {"type": "token", "text": "en"}
+      621. {"type": "token", "text": " Broker"}
+      622. {"type": "token", "text": " mit"}
+      623. {"type": "token", "text": " Mos"}
+      624. {"type": "token", "text": "quit"}
+      625. {"type": "token", "text": "to"}
+      626. {"type": "token", "text": " ("}
+      627. {"type": "token", "text": "D"}
+      628. {"type": "token", "text": "ocker"}
+      629. {"type": "token", "text": ")"}
+      630. {"type": "token", "text": " ein"}
+      631. {"type": "token", "text": "richten"}
+      632. {"type": "token", "text": ":"}
+      633. {"type": "token", "text": " https"}
+      634. {"type": "token", "text": "://"}
+      635. {"type": "token", "text": "wiki"}
+      636. {"type": "token", "text": ".in"}
+      637. {"type": "token", "text": "star"}
+      638. {"type": "token", "text": ".com"}
+      639. {"type": "token", "text": "/de"}
+      640. {"type": "token", "text": "/"}
+      641. {"type": "token", "text": "Er"}
+      642. {"type": "token", "text": "weit"}
+      643. {"type": "token", "text": "ert"}
+      644. {"type": "token", "text": "/"}
+      645. {"type": "token", "text": "INST"}
+      646. {"type": "token", "text": "AR"}
+      647. {"type": "token", "text": "_M"}
+      648. {"type": "token", "text": "Q"}
+      649. {"type": "token", "text": "TT"}
+      650. {"type": "token", "text": "_B"}
+      651. {"type": "token", "text": "roker"}
+      652. {"type": "token", "text": "/M"}
+      653. {"type": "token", "text": "os"}
+      654. {"type": "token", "text": "quit"}
+      655. {"type": "token", "text": "to"}
+      656. {"type": "token", "text": "/"}
+      657. {"type": "token", "text": "\n-"}
+      658. {"type": "token", "text": " Cloud"}
+      659. {"type": "token", "text": "-B"}
+      660. {"type": "token", "text": "roker"}
+      661. {"type": "token", "text": " Cloud"}
+      662. {"type": "token", "text": "MQ"}
+      663. {"type": "token", "text": "TT"}
+      664. {"type": "token", "text": ":"}
+      665. {"type": "token", "text": " https"}
+      666. {"type": "token", "text": "://"}
+      667. {"type": "token", "text": "wiki"}
+      668. {"type": "token", "text": ".in"}
+      669. {"type": "token", "text": "star"}
+      670. {"type": "token", "text": ".com"}
+      671. {"type": "token", "text": "/de"}
+      672. {"type": "token", "text": "/"}
+      673. {"type": "token", "text": "Er"}
+      674. {"type": "token", "text": "weit"}
+      675. {"type": "token", "text": "ert"}
+      676. {"type": "token", "text": "/"}
+      677. {"type": "token", "text": "INST"}
+      678. {"type": "token", "text": "AR"}
+      679. {"type": "token", "text": "_M"}
+      680. {"type": "token", "text": "Q"}
+      681. {"type": "token", "text": "TT"}
+      682. {"type": "token", "text": "_B"}
+      683. {"type": "token", "text": "roker"}
+      684. {"type": "token", "text": "/"}
+      685. {"type": "token", "text": "Cloud"}
+      686. {"type": "token", "text": "_M"}
+      687. {"type": "token", "text": "Q"}
+      688. {"type": "token", "text": "TT"}
+      689. {"type": "token", "text": "/"}
+      690. {"type": "token", "text": "\n-"}
+      691. {"type": "token", "text": " Node"}
+      692. {"type": "token", "text": "-"}
+      693. {"type": "token", "text": "RED"}
+      694. {"type": "token", "text": "-An"}
+      695. {"type": "token", "text": "bindung"}
+      696. {"type": "token", "text": ":"}
+      697. {"type": "token", "text": " https"}
+      698. {"type": "token", "text": "://"}
+      699. {"type": "token", "text": "wiki"}
+      700. {"type": "token", "text": ".in"}
+      701. {"type": "token", "text": "star"}
+      702. {"type": "token", "text": ".com"}
+      703. {"type": "token", "text": "/de"}
+      704. {"type": "token", "text": "/"}
+      705. {"type": "token", "text": "Er"}
+      706. {"type": "token", "text": "weit"}
+      707. {"type": "token", "text": "ert"}
+      708. {"type": "token", "text": "/"}
+      709. {"type": "token", "text": "INST"}
+      710. {"type": "token", "text": "AR"}
+      711. {"type": "token", "text": "_M"}
+      712. {"type": "token", "text": "Q"}
+      713. {"type": "token", "text": "TT"}
+      714. {"type": "token", "text": "_B"}
+      715. {"type": "token", "text": "roker"}
+      716. {"type": "token", "text": "/"}
+      717. {"type": "token", "text": "Node"}
+      718. {"type": "token", "text": "-"}
+      719. {"type": "token", "text": "RED"}
+      720. {"type": "token", "text": "/"}
+      721. {"type": "token", "text": "\n-"}
+      722. {"type": "token", "text": " Debug"}
+      723. {"type": "token", "text": "ging"}
+      724. {"type": "token", "text": " mit"}
+      725. {"type": "token", "text": " MQTT"}
+      726. {"type": "token", "text": "-"}
+      727. {"type": "token", "text": "Explorer"}
+      728. {"type": "token", "text": "/M"}
+      729. {"type": "token", "text": "Q"}
+      730. {"type": "token", "text": "TT"}
+      731. {"type": "token", "text": ".fx"}
+      732. {"type": "token", "text": ":"}
+      733. {"type": "token", "text": " https"}
+      734. {"type": "token", "text": "://"}
+      735. {"type": "token", "text": "wiki"}
+      736. {"type": "token", "text": ".in"}
+      737. {"type": "token", "text": "star"}
+      738. {"type": "token", "text": ".com"}
+      739. {"type": "token", "text": "/de"}
+      740. {"type": "token", "text": "/"}
+      741. {"type": "token", "text": "Er"}
+      742. {"type": "token", "text": "weit"}
+      743. {"type": "token", "text": "ert"}
+      744. {"type": "token", "text": "/"}
+      745. {"type": "token", "text": "INST"}
+      746. {"type": "token", "text": "AR"}
+      747. {"type": "token", "text": "_M"}
+      748. {"type": "token", "text": "Q"}
+      749. {"type": "token", "text": "TT"}
+      750. {"type": "token", "text": "_B"}
+      751. {"type": "token", "text": "roker"}
+      752. {"type": "token", "text": "/"}
+      753. {"type": "token", "text": "Windows"}
+      754. {"type": "token", "text": "_mac"}
+      755. {"type": "token", "text": "OS"}
+      756. {"type": "token", "text": "_"}
+      757. {"type": "token", "text": "und"}
+      758. {"type": "token", "text": "_LINUX"}
+      759. {"type": "token", "text": "_App"}
+      760. {"type": "token", "text": "s"}
+      761. {"type": "token", "text": "/"}
+      762. {"type": "token", "text": "\n\nWenn"}
+      763. {"type": "token", "text": " Sie"}
+      764. {"type": "token", "text": " mir"}
+      765. {"type": "token", "text": " sagen"}
+      766. {"type": "token", "text": ","}
+      767. {"type": "token", "text": " welche"}
+      768. {"type": "token", "text": " Kamer"}
+      769. {"type": "token", "text": "aser"}
+      770. {"type": "token", "text": "ie"}
+      771. {"type": "token", "text": " Sie"}
+      772. {"type": "token", "text": " haben"}
+      773. {"type": "token", "text": " ("}
+      774. {"type": "token", "text": "F"}
+      775. {"type": "token", "text": "HD"}
+      776. {"type": "token", "text": " 1"}
+      777. {"type": "token", "text": "0"}
+      778. {"type": "token", "text": "8"}
+      779. {"type": "token", "text": "0"}
+      780. {"type": "token", "text": "p"}
+      781. {"type": "token", "text": " oder"}
+      782. {"type": "token", "text": " W"}
+      783. {"type": "token", "text": "Q"}
+      784. {"type": "token", "text": "HD"}
+      785. {"type": "token", "text": " 1"}
+      786. {"type": "token", "text": "4"}
+      787. {"type": "token", "text": "4"}
+      788. {"type": "token", "text": "0"}
+      789. {"type": "token", "text": "p"}
+      790. {"type": "token", "text": ")"}
+      791. {"type": "token", "text": " und"}
+      792. {"type": "token", "text": " ob"}
+      793. {"type": "token", "text": " Sie"}
+      794. {"type": "token", "text": " einen"}
+      795. {"type": "token", "text": " intern"}
+      796. {"type": "token", "text": "en"}
+      797. {"type": "token", "text": " oder"}
+      798. {"type": "token", "text": " externen"}
+      799. {"type": "token", "text": " Broker"}
+      800. {"type": "token", "text": " nutzen"}
+      801. {"type": "token", "text": " möchten"}
+      802. {"type": "token", "text": ","}
+      803. {"type": "token", "text": " kann"}
+      804. {"type": "token", "text": " ich"}
+      805. {"type": "token", "text": " die"}
+      806. {"type": "token", "text": " Schritte"}
+      807. {"type": "token", "text": " noch"}
+      808. {"type": "token", "text": " konkre"}
+      809. {"type": "token", "text": "ter"}
+      810. {"type": "token", "text": " besch"}
+      811. {"type": "token", "text": "reiben"}
+      812. {"type": "token", "text": "."}
+      813. {"type": "done", "text": "Die Einrichtung des INSTAR MQTT-Brokers läuft in zwei Schritten: erst die MQTT-Funktion auf der Kamera aktivieren, dann die Topics nutzen, um die Kamera zu steuern.\n\n1. MQTT auf der Kamera aktivieren\nDer MQTT-Dienst ist standardmäßig deaktiviert. In der Web-Oberfläche der Kamera (bei den FHD-Modellen im Menü Netzwerk, bei den WQHD-Modellen im Smarthome-Menü) öffnen Sie den Bereich MQTT und schalten dort den Broker ein. Die wichtigsten Einstellungen:\n\n- Externen MQTT Broker verwenden: Standardmäßig nutzt die Kamera den internen Broker auf 127.0.0.1 (die Kamera ist dann selbst der Broker). Wenn Sie stattdessen einen externen Broker (z. B. Mosquitto, HiveMQ oder CloudMQTT) betreiben möchten, aktivieren Sie diese Option und geben Sie die Adresse des Servers ein.\n- MQTT Server Port: Standard 1883 (ohne TLS).\n- MQTT Server Port (SSL): Standard 8883 (mit TLS).\n- Authentifizierung: Muss aktiviert sein, wenn die Kamera selbst als Broker läuft. Wenn die Kamera nur als Client an einen fremden Broker angeschlossen wird, kann sie optional deaktiviert werden.\n- Benutzername und Kennwort: max. 30 Zeichen, alphanumerisch; erlaubt sind die Sonderzeichen ! # ( ) * - . / ? @ [ ] ^ _ { | } <, nicht erlaubt sind z. B. ä ö ü, Anführungszeichen, Komma, $ % + und ähnliche.\n- Zertifikat: Für TLS-Verbindungen können Sie das Serverzertifikat der Kamera herunterladen und bei Bedarf ein eigenes CA-Zertifikat hochladen.\n\n2. Die Kamera per MQTT steuern\nJeder CGI-Befehl entspricht einem MQTT-Topic. Um eine Kamera anzusprechen, stellen Sie instar/ voran und wählen dann:\n- /local/ für die Kamera, auf der der Broker läuft\n- die LAN-MAC-Adresse (ohne Doppelpunkte), z. B. /10D1DC218F96/ für eine bestimmte Kamera\n- /all/ für alle Kameras im MQTT-Netz\n\nBeispiel: Den Bewegungserkennungsbereich 1 zu schalten, ist das Topic alarm/area1/enable mit der Payload {\"val\": \"1\"} bzw. {\"val\": \"0\"}:\ninstar/local/alarm/area1/enable\ninstar/10D1DC218F96/alarm/area1/enable\ninstar/all/alarm/area1/enable\n\nNach dem Senden eines Befehls antwortet die Kamera über ein Status-Topic, z. B. instar/local/status/alarm/area1/enable.\n\n3. Weiterführende Anleitungen im Wiki\n- FHD WebUI MQTT: https://wiki.instar.com/de/Web_User_Interface/1080p_Serie/Netzwerk/MQTT/\n- Externen Broker mit Mosquitto (Docker) einrichten: https://wiki.instar.com/de/Erweitert/INSTAR_MQTT_Broker/Mosquitto/\n- Cloud-Broker CloudMQTT: https://wiki.instar.com/de/Erweitert/INSTAR_MQTT_Broker/Cloud_MQTT/\n- Node-RED-Anbindung: https://wiki.instar.com/de/Erweitert/INSTAR_MQTT_Broker/Node-RED/\n- Debugging mit MQTT-Explorer/MQTT.fx: https://wiki.instar.com/de/Erweitert/INSTAR_MQTT_Broker/Windows_macOS_und_LINUX_Apps/\n\nWenn Sie mir sagen, welche Kameraserie Sie haben (FHD 1080p oder WQHD 1440p) und ob Sie einen internen oder externen Broker nutzen möchten, kann ich die Schritte noch konkreter beschreiben."}
+    answer:
+      Die Einrichtung des INSTAR MQTT-Brokers läuft in zwei Schritten: erst die MQTT-Funktion auf der Kamera aktivieren, dann die Topics nutzen, um die Kamera zu steuern.
+      
+      1. MQTT auf der Kamera aktivieren
+      Der MQTT-Dienst ist standardmäßig deaktiviert. In der Web-Oberfläche der Kamera (bei den FHD-Modellen im Menü Netzwerk, bei den WQHD-Modellen im Smarthome-Menü) öffnen Sie den Bereich MQTT und schalten dort den Broker ein. Die wichtigsten Einstellungen:
+      
+      - Externen MQTT Broker verwenden: Standardmäßig nutzt die Kamera den internen Broker auf 127.0.0.1 (die Kamera ist dann selbst der Broker). Wenn Sie stattdessen einen externen Broker (z. B. Mosquitto, HiveMQ oder CloudMQTT) betreiben möchten, aktivieren Sie diese Option und geben Sie die Adresse des Servers ein.
+      - MQTT Server Port: Standard 1883 (ohne TLS).
+      - MQTT Server Port (SSL): Standard 8883 (mit TLS).
+      - Authentifizierung: Muss aktiviert sein, wenn die Kamera selbst als Broker läuft. Wenn die Kamera nur als Client an einen fremden Broker angeschlossen wird, kann sie optional deaktiviert werden.
+      - Benutzername und Kennwort: max. 30 Zeichen, alphanumerisch; erlaubt sind die Sonderzeichen ! # ( ) * - . / ? @ [ ] ^ _ { | } <, nicht erlaubt sind z. B. ä ö ü, Anführungszeichen, Komma, $ % + und ähnliche.
+      - Zertifikat: Für TLS-Verbindungen können Sie das Serverzertifikat der Kamera herunterladen und bei Bedarf ein eigenes CA-Zertifikat hochladen.
+      
+      2. Die Kamera per MQTT steuern
+      Jeder CGI-Befehl entspricht einem MQTT-Topic. Um eine Kamera anzusprechen, stellen Sie instar/ voran und wählen dann:
+      - /local/ für die Kamera, auf der der Broker läuft
+      - die LAN-MAC-Adresse (ohne Doppelpunkte), z. B. /10D1DC218F96/ für eine bestimmte Kamera
+      - /all/ für alle Kameras im MQTT-Netz
+      
+      Beispiel: Den Bewegungserkennungsbereich 1 zu schalten, ist das Topic alarm/area1/enable mit der Payload {"val": "1"} bzw. {"val": "0"}:
+      instar/local/alarm/area1/enable
+      instar/10D1DC218F96/alarm/area1/enable
+      instar/all/alarm/area1/enable
+      
+      Nach dem Senden eines Befehls antwortet die Kamera über ein Status-Topic, z. B. instar/local/status/alarm/area1/enable.
+      
+      3. Weiterführende Anleitungen im Wiki
+      - FHD WebUI MQTT: https://wiki.instar.com/de/Web_User_Interface/1080p_Serie/Netzwerk/MQTT/
+      - Externen Broker mit Mosquitto (Docker) einrichten: https://wiki.instar.com/de/Erweitert/INSTAR_MQTT_Broker/Mosquitto/
+      - Cloud-Broker CloudMQTT: https://wiki.instar.com/de/Erweitert/INSTAR_MQTT_Broker/Cloud_MQTT/
+      - Node-RED-Anbindung: https://wiki.instar.com/de/Erweitert/INSTAR_MQTT_Broker/Node-RED/
+      - Debugging mit MQTT-Explorer/MQTT.fx: https://wiki.instar.com/de/Erweitert/INSTAR_MQTT_Broker/Windows_macOS_und_LINUX_Apps/
+      
+      Wenn Sie mir sagen, welche Kameraserie Sie haben (FHD 1080p oder WQHD 1440p) und ob Sie einen internen oder externen Broker nutzen möchten, kann ich die Schritte noch konkreter beschreiben.
+
+--- go (97.4 s) — terminal: done ---
+    event stream:
+      1. {"type": "status", "code": "thinking"}
+      2. {"type": "status", "code": "search"}
+      3. {"type": "status", "code": "search"}
+      4. {"type": "status", "code": "search"}
+      5. {"type": "status", "code": "search"}
+      6. {"type": "status", "code": "search"}
+      7. {"type": "token", "text": "So"}
+      8. {"type": "token", "text": " richten"}
+      9. {"type": "token", "text": " Sie"}
+      10. {"type": "token", "text": " den"}
+      11. {"type": "token", "text": " INST"}
+      12. {"type": "token", "text": "AR"}
+      13. {"type": "token", "text": " MQTT"}
+      14. {"type": "token", "text": "-B"}
+      15. {"type": "token", "text": "roker"}
+      16. {"type": "token", "text": " ein"}
+      17. {"type": "token", "text": "."}
+      18. {"type": "token", "text": " Es"}
+      19. {"type": "token", "text": " gibt"}
+      20. {"type": "token", "text": " im"}
+      21. {"type": "token", "text": " Wes"}
+      22. {"type": "token", "text": "entlichen"}
+      23. {"type": "token", "text": " zwei"}
+      24. {"type": "token", "text": " Wege"}
+      25. {"type": "token", "text": ":"}
+      26. {"type": "token", "text": " die"}
+      27. {"type": "token", "text": " Kamera"}
+      28. {"type": "token", "text": " selbst"}
+      29. {"type": "token", "text": " als"}
+      30. {"type": "token", "text": " intern"}
+      31. {"type": "token", "text": "en"}
+      32. {"type": "token", "text": " MQTT"}
+      33. {"type": "token", "text": "-B"}
+      34. {"type": "token", "text": "roker"}
+      35. {"type": "token", "text": " nutzen"}
+      36. {"type": "token", "text": " oder"}
+      37. {"type": "token", "text": " die"}
+      38. {"type": "token", "text": " Kamera"}
+      39. {"type": "token", "text": " als"}
+      40. {"type": "token", "text": " Client"}
+      41. {"type": "token", "text": " an"}
+      42. {"type": "token", "text": " einen"}
+      43. {"type": "token", "text": " externen"}
+      44. {"type": "token", "text": " Broker"}
+      45. {"type": "token", "text": " ("}
+      46. {"type": "token", "text": "z"}
+      47. {"type": "token", "text": "."}
+      48. {"type": "token", "text": " B"}
+      49. {"type": "token", "text": "."}
+      50. {"type": "token", "text": " Mos"}
+      51. {"type": "token", "text": "quit"}
+      52. {"type": "token", "text": "to"}
+      53. {"type": "token", "text": ","}
+      54. {"type": "token", "text": " Cloud"}
+      55. {"type": "token", "text": "MQ"}
+      56. {"type": "token", "text": "TT"}
+      57. {"type": "token", "text": ")"}
+      58. {"type": "token", "text": " an"}
+      59. {"type": "token", "text": "bind"}
+      60. {"type": "token", "text": "en"}
+      61. {"type": "token", "text": "."}
+      62. {"type": "token", "text": "\n\n1"}
+      63. {"type": "token", "text": "."}
+      64. {"type": "token", "text": " MQTT"}
+      65. {"type": "token", "text": " auf"}
+      66. {"type": "token", "text": " der"}
+      67. {"type": "token", "text": " Kamera"}
+      68. {"type": "token", "text": " aktivieren"}
+      69. {"type": "token", "text": " ("}
+      70. {"type": "token", "text": "Web"}
+      71. {"type": "token", "text": "UI"}
+      72. {"type": "token", "text": ")"}
+      73. {"type": "token", "text": "\n-"}
+      74. {"type": "token", "text": " Öff"}
+      75. {"type": "token", "text": "nen"}
+      76. {"type": "token", "text": " Sie"}
+      77. {"type": "token", "text": " die"}
+      78. {"type": "token", "text": " Web"}
+      79. {"type": "token", "text": "-B"}
+      80. {"type": "token", "text": "en"}
+      81. {"type": "token", "text": "ut"}
+      82. {"type": "token", "text": "zero"}
+      83. {"type": "token", "text": "ber"}
+      84. {"type": "token", "text": "fläche"}
+      85. {"type": "token", "text": " der"}
+      86. {"type": "token", "text": " Kamera"}
+      87. {"type": "token", "text": " und"}
+      88. {"type": "token", "text": " gehen"}
+      89. {"type": "token", "text": " Sie"}
+      90. {"type": "token", "text": " zu"}
+      91. {"type": "token", "text": " Netzwerk"}
+      92. {"type": "token", "text": " ->"}
+      93. {"type": "token", "text": " MQTT"}
+      94. {"type": "token", "text": "."}
+      95. {"type": "token", "text": "\n-"}
+      96. {"type": "token", "text": " Sch"}
+      97. {"type": "token", "text": "alten"}
+      98. {"type": "token", "text": " Sie"}
+      99. {"type": "token", "text": " \""}
+      100. {"type": "token", "text": "MQ"}
+      101. {"type": "token", "text": "TT"}
+      102. {"type": "token", "text": " aktivieren"}
+      103. {"type": "token", "text": "\""}
+      104. {"type": "token", "text": " ein"}
+      105. {"type": "token", "text": "."}
+      106. {"type": "token", "text": " Der"}
+      107. {"type": "token", "text": " MQTT"}
+      108. {"type": "token", "text": "-D"}
+      109. {"type": "token", "text": "ienst"}
+      110. {"type": "token", "text": " ist"}
+      111. {"type": "token", "text": " standard"}
+      112. {"type": "token", "text": "mäßig"}
+      113. {"type": "token", "text": " deaktiv"}
+      114. {"type": "token", "text": "iert"}
+      115. {"type": "token", "text": "."}
+      116. {"type": "token", "text": "\n-"}
+      117. {"type": "token", "text": " Standard"}
+      118. {"type": "token", "text": "mäßig"}
+      119. {"type": "token", "text": " nutzt"}
+      120. {"type": "token", "text": " die"}
+      121. {"type": "token", "text": " Kamera"}
+      122. {"type": "token", "text": " ihren"}
+      123. {"type": "token", "text": " intern"}
+      124. {"type": "token", "text": "en"}
+      125. {"type": "token", "text": " Broker"}
+      126. {"type": "token", "text": " auf"}
+      127. {"type": "token", "text": " 1"}
+      128. {"type": "token", "text": "2"}
+      129. {"type": "token", "text": "7"}
+      130. {"type": "token", "text": "."}
+      131. {"type": "token", "text": "0"}
+      132. {"type": "token", "text": "."}
+      133. {"type": "token", "text": "0"}
+      134. {"type": "token", "text": "."}
+      135. {"type": "token", "text": "1"}
+      136. {"type": "token", "text": "."}
+      137. {"type": "token", "text": " Mö"}
+      138. {"type": "token", "text": "chten"}
+      139. {"type": "token", "text": " Sie"}
+      140. {"type": "token", "text": " einen"}
+      141. {"type": "token", "text": " externen"}
+      142. {"type": "token", "text": " Broker"}
+      143. {"type": "token", "text": " verwenden"}
+      144. {"type": "token", "text": ","}
+      145. {"type": "token", "text": " aktivieren"}
+      146. {"type": "token", "text": " Sie"}
+      147. {"type": "token", "text": " \""}
+      148. {"type": "token", "text": "Extern"}
+      149. {"type": "token", "text": "en"}
+      150. {"type": "token", "text": " MQTT"}
+      151. {"type": "token", "text": " Broker"}
+      152. {"type": "token", "text": " verwenden"}
+      153. {"type": "token", "text": "\""}
+      154. {"type": "token", "text": " und"}
+      155. {"type": "token", "text": " tragen"}
+      156. {"type": "token", "text": " dort"}
+      157. {"type": "token", "text": " die"}
+      158. {"type": "token", "text": " Adresse"}
+      159. {"type": "token", "text": " und"}
+      160. {"type": "token", "text": " den"}
+      161. {"type": "token", "text": " Port"}
+      162. {"type": "token", "text": " ein"}
+      163. {"type": "token", "text": " ("}
+      164. {"type": "token", "text": "Standard"}
+      165. {"type": "token", "text": "port"}
+      166. {"type": "token", "text": " ohne"}
+      167. {"type": "token", "text": " TLS"}
+      168. {"type": "token", "text": ":"}
+      169. {"type": "token", "text": " 1"}
+      170. {"type": "token", "text": "8"}
+      171. {"type": "token", "text": "8"}
+      172. {"type": "token", "text": "3"}
+      173. {"type": "token", "text": ","}
+      174. {"type": "token", "text": " mit"}
+      175. {"type": "token", "text": " TLS"}
+      176. {"type": "token", "text": ":"}
+      177. {"type": "token", "text": " 8"}
+      178. {"type": "token", "text": "8"}
+      179. {"type": "token", "text": "8"}
+      180. {"type": "token", "text": "3"}
+      181. {"type": "token", "text": ")."}
+      182. {"type": "token", "text": "\n-"}
+      183. {"type": "token", "text": " Wenn"}
+      184. {"type": "token", "text": " Sie"}
+      185. {"type": "token", "text": " die"}
+      186. {"type": "token", "text": " Kamera"}
+      187. {"type": "token", "text": " selbst"}
+      188. {"type": "token", "text": " als"}
+      189. {"type": "token", "text": " Broker"}
+      190. {"type": "token", "text": " bet"}
+      191. {"type": "token", "text": "reiben"}
+      192. {"type": "token", "text": ","}
+      193. {"type": "token", "text": " muss"}
+      194. {"type": "token", "text": " die"}
+      195. {"type": "token", "text": " Authent"}
+      196. {"type": "token", "text": "ifiz"}
+      197. {"type": "token", "text": "ierung"}
+      198. {"type": "token", "text": " aktiv"}
+      199. {"type": "token", "text": "iert"}
+      200. {"type": "token", "text": " sein"}
+      201. {"type": "token", "text": "."}
+      202. {"type": "token", "text": " Leg"}
+      203. {"type": "token", "text": "en"}
+      204. {"type": "token", "text": " Sie"}
+      205. {"type": "token", "text": " Benutzer"}
+      206. {"type": "token", "text": "name"}
+      207. {"type": "token", "text": " und"}
+      208. {"type": "token", "text": " Kenn"}
+      209. {"type": "token", "text": "wort"}
+      210. {"type": "token", "text": " fest"}
+      211. {"type": "token", "text": "."}
+      212. {"type": "token", "text": " Die"}
+      213. {"type": "token", "text": " Kamera"}
+      214. {"type": "token", "text": " als"}
+      215. {"type": "token", "text": " Client"}
+      216. {"type": "token", "text": " an"}
+      217. {"type": "token", "text": " einen"}
+      218. {"type": "token", "text": " frem"}
+      219. {"type": "token", "text": "den"}
+      220. {"type": "token", "text": " Broker"}
+      221. {"type": "token", "text": " an"}
+      222. {"type": "token", "text": "bind"}
+      223. {"type": "token", "text": "en"}
+      224. {"type": "token", "text": ","}
+      225. {"type": "token", "text": " kann"}
+      226. {"type": "token", "text": " die"}
+      227. {"type": "token", "text": " Authent"}
+      228. {"type": "token", "text": "ifiz"}
+      229. {"type": "token", "text": "ierung"}
+      230. {"type": "token", "text": " optional"}
+      231. {"type": "token", "text": " deaktiv"}
+      232. {"type": "token", "text": "iert"}
+      233. {"type": "token", "text": " werden"}
+      234. {"type": "token", "text": "."}
+      235. {"type": "token", "text": "\n-"}
+      236. {"type": "token", "text": " Wichtig"}
+      237. {"type": "token", "text": ":"}
+      238. {"type": "token", "text": " Benutzer"}
+      239. {"type": "token", "text": "name"}
+      240. {"type": "token", "text": " und"}
+      241. {"type": "token", "text": " Kenn"}
+      242. {"type": "token", "text": "wort"}
+      243. {"type": "token", "text": " dürfen"}
+      244. {"type": "token", "text": " maximal"}
+      245. {"type": "token", "text": " 3"}
+      246. {"type": "token", "text": "0"}
+      247. {"type": "token", "text": " Zeichen"}
+      248. {"type": "token", "text": " lang"}
+      249. {"type": "token", "text": " sein"}
+      250. {"type": "token", "text": ","}
+      251. {"type": "token", "text": " müssen"}
+      252. {"type": "token", "text": " al"}
+      253. {"type": "token", "text": "phan"}
+      254. {"type": "token", "text": "umer"}
+      255. {"type": "token", "text": "isch"}
+      256. {"type": "token", "text": " sein"}
+      257. {"type": "token", "text": " und"}
+      258. {"type": "token", "text": " unterstützen"}
+      259. {"type": "token", "text": " nur"}
+      260. {"type": "token", "text": " bestimmte"}
+      261. {"type": "token", "text": " Sonder"}
+      262. {"type": "token", "text": "zeichen"}
+      263. {"type": "token", "text": " (!"}
+      264. {"type": "token", "text": " #"}
+      265. {"type": "token", "text": " ("}
+      266. {"type": "token", "text": " )"}
+      267. {"type": "token", "text": " *"}
+      268. {"type": "token", "text": " -"}
+      269. {"type": "token", "text": " ."}
+      270. {"type": "token", "text": " /"}
+      271. {"type": "token", "text": " ?"}
+      272. {"type": "token", "text": " @"}
+      273. {"type": "token", "text": " ["}
+      274. {"type": "token", "text": " ]"}
+      275. {"type": "token", "text": " ^"}
+      276. {"type": "token", "text": " _"}
+      277. {"type": "token", "text": " {"}
+      278. {"type": "token", "text": " |"}
+      279. {"type": "token", "text": " }"}
+      280. {"type": "token", "text": " <)."}
+      281. {"type": "token", "text": " U"}
+      282. {"type": "token", "text": "ml"}
+      283. {"type": "token", "text": "aute"}
+      284. {"type": "token", "text": " und"}
+      285. {"type": "token", "text": " Zeichen"}
+      286. {"type": "token", "text": " wie"}
+      287. {"type": "token", "text": " ä"}
+      288. {"type": "token", "text": " ö"}
+      289. {"type": "token", "text": " ü"}
+      290. {"type": "token", "text": " \""}
+      291. {"type": "token", "text": " '"}
+      292. {"type": "token", "text": " ,"}
+      293. {"type": "token", "text": " >"}
+      294. {"type": "token", "text": " ;"}
+      295. {"type": "token", "text": " ~"}
+      296. {"type": "token", "text": " $"}
+      297. {"type": "token", "text": " §"}
+      298. {"type": "token", "text": " %"}
+      299. {"type": "token", "text": " +"}
+      300. {"type": "token", "text": " werden"}
+      301. {"type": "token", "text": " nicht"}
+      302. {"type": "token", "text": " unterstützt"}
+      303. {"type": "token", "text": "."}
+      304. {"type": "token", "text": "\n-"}
+      305. {"type": "token", "text": " Bei"}
+      306. {"type": "token", "text": " TLS"}
+      307. {"type": "token", "text": "-V"}
+      308. {"type": "token", "text": "ers"}
+      309. {"type": "token", "text": "chl"}
+      310. {"type": "token", "text": "üssel"}
+      311. {"type": "token", "text": "ung"}
+      312. {"type": "token", "text": " können"}
+      313. {"type": "token", "text": " Sie"}
+      314. {"type": "token", "text": " in"}
+      315. {"type": "token", "text": " diesem"}
+      316. {"type": "token", "text": " Menü"}
+      317. {"type": "token", "text": " das"}
+      318. {"type": "token", "text": " Server"}
+      319. {"type": "token", "text": "z"}
+      320. {"type": "token", "text": "ert"}
+      321. {"type": "token", "text": "ifik"}
+      322. {"type": "token", "text": "at"}
+      323. {"type": "token", "text": " herunterladen"}
+      324. {"type": "token", "text": " oder"}
+      325. {"type": "token", "text": " ein"}
+      326. {"type": "token", "text": " eigenes"}
+      327. {"type": "token", "text": " Z"}
+      328. {"type": "token", "text": "ert"}
+      329. {"type": "token", "text": "ifik"}
+      330. {"type": "token", "text": "at"}
+      331. {"type": "token", "text": " hoch"}
+      332. {"type": "token", "text": "laden"}
+      333. {"type": "token", "text": "."}
+      334. {"type": "token", "text": "\n\n2"}
+      335. {"type": "token", "text": "."}
+      336. {"type": "token", "text": " Thema"}
+      337. {"type": "token", "text": "-"}
+      338. {"type": "token", "text": " und"}
+      339. {"type": "token", "text": " Bef"}
+      340. {"type": "token", "text": "eh"}
+      341. {"type": "token", "text": "ls"}
+      342. {"type": "token", "text": "struktur"}
+      343. {"type": "token", "text": "\n-"}
+      344. {"type": "token", "text": " Jeder"}
+      345. {"type": "token", "text": " CGI"}
+      346. {"type": "token", "text": "-B"}
+      347. {"type": "token", "text": "ef"}
+      348. {"type": "token", "text": "ehl"}
+      349. {"type": "token", "text": " entspricht"}
+      350. {"type": "token", "text": " einem"}
+      351. {"type": "token", "text": " MQTT"}
+      352. {"type": "token", "text": "-"}
+      353. {"type": "token", "text": "Topic"}
+      354. {"type": "token", "text": "."}
+      355. {"type": "token", "text": " Beispiel"}
+      356. {"type": "token", "text": ":"}
+      357. {"type": "token", "text": " Um"}
+      358. {"type": "token", "text": " den"}
+      359. {"type": "token", "text": " ersten"}
+      360. {"type": "token", "text": " Bewegung"}
+      361. {"type": "token", "text": "ser"}
+      362. {"type": "token", "text": "k"}
+      363. {"type": "token", "text": "ennung"}
+      364. {"type": "token", "text": "sb"}
+      365. {"type": "token", "text": "ereich"}
+      366. {"type": "token", "text": " zu"}
+      367. {"type": "token", "text": " aktivieren"}
+      368. {"type": "token", "text": ","}
+      369. {"type": "token", "text": " senden"}
+      370. {"type": "token", "text": " Sie"}
+      371. {"type": "token", "text": " an"}
+      372. {"type": "token", "text": " das"}
+      373. {"type": "token", "text": " Topic"}
+      374. {"type": "token", "text": " alarm"}
+      375. {"type": "token", "text": "/"}
+      376. {"type": "token", "text": "area"}
+      377. {"type": "token", "text": "1"}
+      378. {"type": "token", "text": "/"}
+      379. {"type": "token", "text": "enable"}
+      380. {"type": "token", "text": " die"}
+      381. {"type": "token", "text": " Payload"}
+      382. {"type": "token", "text": " {\""}
+      383. {"type": "token", "text": "val"}
+      384. {"type": "token", "text": "\":\""}
+      385. {"type": "token", "text": "1"}
+      386. {"type": "token", "text": "\"}"}
+      387. {"type": "token", "text": " ("}
+      388. {"type": "token", "text": "de"}
+      389. {"type": "token", "text": "aktiv"}
+      390. {"type": "token", "text": "ieren"}
+      391. {"type": "token", "text": ":"}
+      392. {"type": "token", "text": " {\""}
+      393. {"type": "token", "text": "val"}
+      394. {"type": "token", "text": "\":\""}
+      395. {"type": "token", "text": "0"}
+      396. {"type": "token", "text": "\"}"}
+      397. {"type": "token", "text": ")."}
+      398. {"type": "token", "text": "\n-"}
+      399. {"type": "token", "text": " Vor"}
+      400. {"type": "token", "text": "an"}
+      401. {"type": "token", "text": "stellen"}
+      402. {"type": "token", "text": " müssen"}
+      403. {"type": "token", "text": " Sie"}
+      404. {"type": "token", "text": " inst"}
+      405. {"type": "token", "text": "ar"}
+      406. {"type": "token", "text": "/"}
+      407. {"type": "token", "text": " und"}
+      408. {"type": "token", "text": " dann"}
+      409. {"type": "token", "text": " die"}
+      410. {"type": "token", "text": " Kamera"}
+      411. {"type": "token", "text": " ans"}
+      412. {"type": "token", "text": "prechen"}
+      413. {"type": "token", "text": ","}
+      414. {"type": "token", "text": " z"}
+      415. {"type": "token", "text": "."}
+      416. {"type": "token", "text": " B"}
+      417. {"type": "token", "text": ".:"}
+      418. {"type": "token", "text": "\n  inst"}
+      419. {"type": "token", "text": "ar"}
+      420. {"type": "token", "text": "/local"}
+      421. {"type": "token", "text": "/al"}
+      422. {"type": "token", "text": "arm"}
+      423. {"type": "token", "text": "/"}
+      424. {"type": "token", "text": "area"}
+      425. {"type": "token", "text": "1"}
+      426. {"type": "token", "text": "/"}
+      427. {"type": "token", "text": "enable"}
+      428. {"type": "token", "text": " ("}
+      429. {"type": "token", "text": "K"}
+      430. {"type": "token", "text": "amera"}
+      431. {"type": "token", "text": ","}
+      432. {"type": "token", "text": " auf"}
+      433. {"type": "token", "text": " der"}
+      434. {"type": "token", "text": " der"}
+      435. {"type": "token", "text": " Broker"}
+      436. {"type": "token", "text": " läuft"}
+      437. {"type": "token", "text": ")"}
+      438. {"type": "token", "text": "\n  inst"}
+      439. {"type": "token", "text": "ar"}
+      440. {"type": "token", "text": "/"}
+      441. {"type": "token", "text": "1"}
+      442. {"type": "token", "text": "0"}
+      443. {"type": "token", "text": "D"}
+      444. {"type": "token", "text": "1"}
+      445. {"type": "token", "text": "DC"}
+      446. {"type": "token", "text": "2"}
+      447. {"type": "token", "text": "1"}
+      448. {"type": "token", "text": "8"}
+      449. {"type": "token", "text": "F"}
+      450. {"type": "token", "text": "9"}
+      451. {"type": "token", "text": "6"}
+      452. {"type": "token", "text": "/al"}
+      453. {"type": "token", "text": "arm"}
+      454. {"type": "token", "text": "/"}
+      455. {"type": "token", "text": "area"}
+      456. {"type": "token", "text": "1"}
+      457. {"type": "token", "text": "/"}
+      458. {"type": "token", "text": "enable"}
+      459. {"type": "token", "text": " ("}
+      460. {"type": "token", "text": "spez"}
+      461. {"type": "token", "text": "if"}
+      462. {"type": "token", "text": "ische"}
+      463. {"type": "token", "text": " Kamera"}
+      464. {"type": "token", "text": " per"}
+      465. {"type": "token", "text": " LAN"}
+      466. {"type": "token", "text": "-M"}
+      467. {"type": "token", "text": "AC"}
+      468. {"type": "token", "text": ")"}
+      469. {"type": "token", "text": "\n  inst"}
+      470. {"type": "token", "text": "ar"}
+      471. {"type": "token", "text": "/all"}
+      472. {"type": "token", "text": "/al"}
+      473. {"type": "token", "text": "arm"}
+      474. {"type": "token", "text": "/"}
+      475. {"type": "token", "text": "area"}
+      476. {"type": "token", "text": "1"}
+      477. {"type": "token", "text": "/"}
+      478. {"type": "token", "text": "enable"}
+      479. {"type": "token", "text": " ("}
+      480. {"type": "token", "text": "alle"}
+      481. {"type": "token", "text": " Kam"}
+      482. {"type": "token", "text": "eras"}
+      483. {"type": "token", "text": " im"}
+      484. {"type": "token", "text": " MQTT"}
+      485. {"type": "token", "text": "-"}
+      486. {"type": "token", "text": "Netz"}
+      487. {"type": "token", "text": ")"}
+      488. {"type": "token", "text": "\n-"}
+      489. {"type": "token", "text": " Die"}
+      490. {"type": "token", "text": " Kamera"}
+      491. {"type": "token", "text": " ant"}
+      492. {"type": "token", "text": "wort"}
+      493. {"type": "token", "text": "et"}
+      494. {"type": "token", "text": " auf"}
+      495. {"type": "token", "text": " ein"}
+      496. {"type": "token", "text": " Status"}
+      497. {"type": "token", "text": "-"}
+      498. {"type": "token", "text": "Topic"}
+      499. {"type": "token", "text": ","}
+      500. {"type": "token", "text": " z"}
+      501. {"type": "token", "text": "."}
+      502. {"type": "token", "text": " B"}
+      503. {"type": "token", "text": "."}
+      504. {"type": "token", "text": " inst"}
+      505. {"type": "token", "text": "ar"}
+      506. {"type": "token", "text": "/local"}
+      507. {"type": "token", "text": "/status"}
+      508. {"type": "token", "text": "/al"}
+      509. {"type": "token", "text": "arm"}
+      510. {"type": "token", "text": "/"}
+      511. {"type": "token", "text": "area"}
+      512. {"type": "token", "text": "1"}
+      513. {"type": "token", "text": "/"}
+      514. {"type": "token", "text": "enable"}
+      515. {"type": "token", "text": "."}
+      516. {"type": "token", "text": "\n\n3"}
+      517. {"type": "token", "text": "."}
+      518. {"type": "token", "text": " Ex"}
+      519. {"type": "token", "text": "tern"}
+      520. {"type": "token", "text": "en"}
+      521. {"type": "token", "text": " Broker"}
+      522. {"type": "token", "text": " bet"}
+      523. {"type": "token", "text": "reiben"}
+      524. {"type": "token", "text": " ("}
+      525. {"type": "token", "text": "optional"}
+      526. {"type": "token", "text": ")"}
+      527. {"type": "token", "text": "\n-"}
+      528. {"type": "token", "text": " Das"}
+      529. {"type": "token", "text": " Wiki"}
+      530. {"type": "token", "text": " zeigt"}
+      531. {"type": "token", "text": " eine"}
+      532. {"type": "token", "text": " Anleitung"}
+      533. {"type": "token", "text": ","}
+      534. {"type": "token", "text": " wie"}
+      535. {"type": "token", "text": " Sie"}
+      536. {"type": "token", "text": " einen"}
+      537. {"type": "token", "text": " Mos"}
+      538. {"type": "token", "text": "quit"}
+      539. {"type": "token", "text": "to"}
+      540. {"type": "token", "text": "-B"}
+      541. {"type": "token", "text": "roker"}
+      542. {"type": "token", "text": " per"}
+      543. {"type": "token", "text": " Docker"}
+      544. {"type": "token", "text": " installieren"}
+      545. {"type": "token", "text": ","}
+      546. {"type": "token", "text": " Benutzer"}
+      547. {"type": "token", "text": "-"}
+      548. {"type": "token", "text": "Auth"}
+      549. {"type": "token", "text": "ent"}
+      550. {"type": "token", "text": "ifiz"}
+      551. {"type": "token", "text": "ierung"}
+      552. {"type": "token", "text": " mit"}
+      553. {"type": "token", "text": " mos"}
+      554. {"type": "token", "text": "quit"}
+      555. {"type": "token", "text": "to"}
+      556. {"type": "token", "text": "_passwd"}
+      557. {"type": "token", "text": " ein"}
+      558. {"type": "token", "text": "richten"}
+      559. {"type": "token", "text": " und"}
+      560. {"type": "token", "text": " die"}
+      561. {"type": "token", "text": " Kamera"}
+      562. {"type": "token", "text": " als"}
+      563. {"type": "token", "text": " Client"}
+      564. {"type": "token", "text": " verbinden"}
+      565. {"type": "token", "text": "."}
+      566. {"type": "token", "text": "\n-"}
+      567. {"type": "token", "text": " Altern"}
+      568. {"type": "token", "text": "ativen"}
+      569. {"type": "token", "text": " sind"}
+      570. {"type": "token", "text": " Cloud"}
+      571. {"type": "token", "text": "MQ"}
+      572. {"type": "token", "text": "TT"}
+      573. {"type": "token", "text": " ("}
+      574. {"type": "token", "text": "Cloud"}
+      575. {"type": "token", "text": "-B"}
+      576. {"type": "token", "text": "roker"}
+      577. {"type": "token", "text": ")"}
+      578. {"type": "token", "text": " oder"}
+      579. {"type": "token", "text": " der"}
+      580. {"type": "token", "text": " Einsatz"}
+      581. {"type": "token", "text": " in"}
+      582. {"type": "token", "text": " System"}
+      583. {"type": "token", "text": "en"}
+      584. {"type": "token", "text": " wie"}
+      585. {"type": "token", "text": " Node"}
+      586. {"type": "token", "text": "-"}
+      587. {"type": "token", "text": "RED"}
+      588. {"type": "token", "text": ","}
+      589. {"type": "token", "text": " io"}
+      590. {"type": "token", "text": "Broker"}
+      591. {"type": "token", "text": ","}
+      592. {"type": "token", "text": " Open"}
+      593. {"type": "token", "text": "H"}
+      594. {"type": "token", "text": "AB"}
+      595. {"type": "token", "text": " oder"}
+      596. {"type": "token", "text": " Home"}
+      597. {"type": "token", "text": "y"}
+      598. {"type": "token", "text": "."}
+      599. {"type": "token", "text": "\n\n4"}
+      600. {"type": "token", "text": "."}
+      601. {"type": "token", "text": " Test"}
+      602. {"type": "token", "text": "en"}
+      603. {"type": "token", "text": " und"}
+      604. {"type": "token", "text": " Debug"}
+      605. {"type": "token", "text": "gen"}
+      606. {"type": "token", "text": "\n-"}
+      607. {"type": "token", "text": " Mit"}
+      608. {"type": "token", "text": " Tools"}
+      609. {"type": "token", "text": " wie"}
+      610. {"type": "token", "text": " MQTT"}
+      611. {"type": "token", "text": " Explorer"}
+      612. {"type": "token", "text": " oder"}
+      613. {"type": "token", "text": " MQTT"}
+      614. {"type": "token", "text": ".fx"}
+      615. {"type": "token", "text": " können"}
+      616. {"type": "token", "text": " Sie"}
+      617. {"type": "token", "text": " sich"}
+      618. {"type": "token", "text": " mit"}
+      619. {"type": "token", "text": " dem"}
+      620. {"type": "token", "text": " Broker"}
+      621. {"type": "token", "text": " verbinden"}
+      622. {"type": "token", "text": ","}
+      623. {"type": "token", "text": " Topics"}
+      624. {"type": "token", "text": " abonn"}
+      625. {"type": "token", "text": "ieren"}
+      626. {"type": "token", "text": " und"}
+      627. {"type": "token", "text": " Bef"}
+      628. {"type": "token", "text": "eh"}
+      629. {"type": "token", "text": "le"}
+      630. {"type": "token", "text": " senden"}
+      631. {"type": "token", "text": ","}
+      632. {"type": "token", "text": " um"}
+      633. {"type": "token", "text": " die"}
+      634. {"type": "token", "text": " Verbindung"}
+      635. {"type": "token", "text": " zu"}
+      636. {"type": "token", "text": " prüfen"}
+      637. {"type": "token", "text": "."}
+      638. {"type": "token", "text": "\n\nVer"}
+      639. {"type": "token", "text": "wend"}
+      640. {"type": "token", "text": "ete"}
+      641. {"type": "token", "text": " Quellen"}
+      642. {"type": "token", "text": ":"}
+      643. {"type": "token", "text": "\n-"}
+      644. {"type": "token", "text": " https"}
+      645. {"type": "token", "text": "://"}
+      646. {"type": "token", "text": "wiki"}
+      647. {"type": "token", "text": ".in"}
+      648. {"type": "token", "text": "star"}
+      649. {"type": "token", "text": ".com"}
+      650. {"type": "token", "text": "/de"}
+      651. {"type": "token", "text": "/Web"}
+      652. {"type": "token", "text": "_User"}
+      653. {"type": "token", "text": "_Interface"}
+      654. {"type": "token", "text": "/"}
+      655. {"type": "token", "text": "1"}
+      656. {"type": "token", "text": "0"}
+      657. {"type": "token", "text": "8"}
+      658. {"type": "token", "text": "0"}
+      659. {"type": "token", "text": "p"}
+      660. {"type": "token", "text": "_S"}
+      661. {"type": "token", "text": "erie"}
+      662. {"type": "token", "text": "/"}
+      663. {"type": "token", "text": "Netz"}
+      664. {"type": "token", "text": "werk"}
+      665. {"type": "token", "text": "/M"}
+      666. {"type": "token", "text": "Q"}
+      667. {"type": "token", "text": "TT"}
+      668. {"type": "token", "text": "/"}
+      669. {"type": "token", "text": "\n-"}
+      670. {"type": "token", "text": " https"}
+      671. {"type": "token", "text": "://"}
+      672. {"type": "token", "text": "wiki"}
+      673. {"type": "token", "text": ".in"}
+      674. {"type": "token", "text": "star"}
+      675. {"type": "token", "text": ".com"}
+      676. {"type": "token", "text": "/de"}
+      677. {"type": "token", "text": "/"}
+      678. {"type": "token", "text": "Er"}
+      679. {"type": "token", "text": "weit"}
+      680. {"type": "token", "text": "ert"}
+      681. {"type": "token", "text": "/"}
+      682. {"type": "token", "text": "INST"}
+      683. {"type": "token", "text": "AR"}
+      684. {"type": "token", "text": "_M"}
+      685. {"type": "token", "text": "Q"}
+      686. {"type": "token", "text": "TT"}
+      687. {"type": "token", "text": "_B"}
+      688. {"type": "token", "text": "roker"}
+      689. {"type": "token", "text": "/M"}
+      690. {"type": "token", "text": "os"}
+      691. {"type": "token", "text": "quit"}
+      692. {"type": "token", "text": "to"}
+      693. {"type": "token", "text": "/"}
+      694. {"type": "token", "text": "\n-"}
+      695. {"type": "token", "text": " https"}
+      696. {"type": "token", "text": "://"}
+      697. {"type": "token", "text": "wiki"}
+      698. {"type": "token", "text": ".in"}
+      699. {"type": "token", "text": "star"}
+      700. {"type": "token", "text": ".com"}
+      701. {"type": "token", "text": "/de"}
+      702. {"type": "token", "text": "/"}
+      703. {"type": "token", "text": "Er"}
+      704. {"type": "token", "text": "weit"}
+      705. {"type": "token", "text": "ert"}
+      706. {"type": "token", "text": "/"}
+      707. {"type": "token", "text": "INST"}
+      708. {"type": "token", "text": "AR"}
+      709. {"type": "token", "text": "_M"}
+      710. {"type": "token", "text": "Q"}
+      711. {"type": "token", "text": "TT"}
+      712. {"type": "token", "text": "_B"}
+      713. {"type": "token", "text": "roker"}
+      714. {"type": "token", "text": "/"}
+      715. {"type": "token", "text": "Windows"}
+      716. {"type": "token", "text": "_mac"}
+      717. {"type": "token", "text": "OS"}
+      718. {"type": "token", "text": "_"}
+      719. {"type": "token", "text": "und"}
+      720. {"type": "token", "text": "_LINUX"}
+      721. {"type": "token", "text": "_App"}
+      722. {"type": "token", "text": "s"}
+      723. {"type": "token", "text": "/"}
+      724. {"type": "token", "text": "\n-"}
+      725. {"type": "token", "text": " https"}
+      726. {"type": "token", "text": "://"}
+      727. {"type": "token", "text": "wiki"}
+      728. {"type": "token", "text": ".in"}
+      729. {"type": "token", "text": "star"}
+      730. {"type": "token", "text": ".com"}
+      731. {"type": "token", "text": "/de"}
+      732. {"type": "token", "text": "/"}
+      733. {"type": "token", "text": "Er"}
+      734. {"type": "token", "text": "weit"}
+      735. {"type": "token", "text": "ert"}
+      736. {"type": "token", "text": "/"}
+      737. {"type": "token", "text": "INST"}
+      738. {"type": "token", "text": "AR"}
+      739. {"type": "token", "text": "_M"}
+      740. {"type": "token", "text": "Q"}
+      741. {"type": "token", "text": "TT"}
+      742. {"type": "token", "text": "_B"}
+      743. {"type": "token", "text": "roker"}
+      744. {"type": "token", "text": "/"}
+      745. {"type": "token", "text": "Cloud"}
+      746. {"type": "token", "text": "_M"}
+      747. {"type": "token", "text": "Q"}
+      748. {"type": "token", "text": "TT"}
+      749. {"type": "token", "text": "/"}
+      750. {"type": "token", "text": "\n\nHin"}
+      751. {"type": "token", "text": "weis"}
+      752. {"type": "token", "text": ":"}
+      753. {"type": "token", "text": " Die"}
+      754. {"type": "token", "text": " ex"}
+      755. {"type": "token", "text": "ak"}
+      756. {"type": "token", "text": "ten"}
+      757. {"type": "token", "text": " Menü"}
+      758. {"type": "token", "text": "pf"}
+      759. {"type": "token", "text": "ade"}
+      760. {"type": "token", "text": " können"}
+      761. {"type": "token", "text": " je"}
+      762. {"type": "token", "text": " nach"}
+      763. {"type": "token", "text": " Firmware"}
+      764. {"type": "token", "text": " und"}
+      765. {"type": "token", "text": " Kamer"}
+      766. {"type": "token", "text": "aser"}
+      767. {"type": "token", "text": "ie"}
+      768. {"type": "token", "text": " ("}
+      769. {"type": "token", "text": "Full"}
+      770. {"type": "token", "text": " HD"}
+      771. {"type": "token", "text": " vs"}
+      772. {"type": "token", "text": "."}
+      773. {"type": "token", "text": " 2"}
+      774. {"type": "token", "text": "k"}
+      775. {"type": "token", "text": "+/"}
+      776. {"type": "token", "text": "W"}
+      777. {"type": "token", "text": "Q"}
+      778. {"type": "token", "text": "HD"}
+      779. {"type": "token", "text": " mit"}
+      780. {"type": "token", "text": " MQTT"}
+      781. {"type": "token", "text": "v"}
+      782. {"type": "token", "text": "5"}
+      783. {"type": "token", "text": ")"}
+      784. {"type": "token", "text": " leicht"}
+      785. {"type": "token", "text": " abwe"}
+      786. {"type": "token", "text": "ichen"}
+      787. {"type": "token", "text": "."}
+      788. {"type": "token", "text": " Wenn"}
+      789. {"type": "token", "text": " Sie"}
+      790. {"type": "token", "text": " mir"}
+      791. {"type": "token", "text": " sagen"}
+      792. {"type": "token", "text": ","}
+      793. {"type": "token", "text": " welches"}
+      794. {"type": "token", "text": " Modell"}
+      795. {"type": "token", "text": " Sie"}
+      796. {"type": "token", "text": " haben"}
+      797. {"type": "token", "text": " und"}
+      798. {"type": "token", "text": " ob"}
+      799. {"type": "token", "text": " Sie"}
+      800. {"type": "token", "text": " einen"}
+      801. {"type": "token", "text": " intern"}
+      802. {"type": "token", "text": "en"}
+      803. {"type": "token", "text": " oder"}
+      804. {"type": "token", "text": " externen"}
+      805. {"type": "token", "text": " Broker"}
+      806. {"type": "token", "text": " nutzen"}
+      807. {"type": "token", "text": " möchten"}
+      808. {"type": "token", "text": ","}
+      809. {"type": "token", "text": " kann"}
+      810. {"type": "token", "text": " ich"}
+      811. {"type": "token", "text": " die"}
+      812. {"type": "token", "text": " Schritte"}
+      813. {"type": "token", "text": " genauer"}
+      814. {"type": "token", "text": " zus"}
+      815. {"type": "token", "text": "ch"}
+      816. {"type": "token", "text": "neiden"}
+      817. {"type": "token", "text": "."}
+      818. {"type": "done", "text": "So richten Sie den INSTAR MQTT-Broker ein. Es gibt im Wesentlichen zwei Wege: die Kamera selbst als internen MQTT-Broker nutzen oder die Kamera als Client an einen externen Broker (z. B. Mosquitto, CloudMQTT) anbinden.\n\n1. MQTT auf der Kamera aktivieren (WebUI)\n- Öffnen Sie die Web-Benutzeroberfläche der Kamera und gehen Sie zu Netzwerk -> MQTT.\n- Schalten Sie \"MQTT aktivieren\" ein. Der MQTT-Dienst ist standardmäßig deaktiviert.\n- Standardmäßig nutzt die Kamera ihren internen Broker auf 127.0.0.1. Möchten Sie einen externen Broker verwenden, aktivieren Sie \"Externen MQTT Broker verwenden\" und tragen dort die Adresse und den Port ein (Standardport ohne TLS: 1883, mit TLS: 8883).\n- Wenn Sie die Kamera selbst als Broker betreiben, muss die Authentifizierung aktiviert sein. Legen Sie Benutzername und Kennwort fest. Die Kamera als Client an einen fremden Broker anbinden, kann die Authentifizierung optional deaktiviert werden.\n- Wichtig: Benutzername und Kennwort dürfen maximal 30 Zeichen lang sein, müssen alphanumerisch sein und unterstützen nur bestimmte Sonderzeichen (! # ( ) * - . / ? @ [ ] ^ _ { | } <). Umlaute und Zeichen wie ä ö ü \" ' , > ; ~ $ § % + werden nicht unterstützt.\n- Bei TLS-Verschlüsselung können Sie in diesem Menü das Serverzertifikat herunterladen oder ein eigenes Zertifikat hochladen.\n\n2. Thema- und Befehlsstruktur\n- Jeder CGI-Befehl entspricht einem MQTT-Topic. Beispiel: Um den ersten Bewegungserkennungsbereich zu aktivieren, senden Sie an das Topic alarm/area1/enable die Payload {\"val\":\"1\"} (deaktivieren: {\"val\":\"0\"}).\n- Voranstellen müssen Sie instar/ und dann die Kamera ansprechen, z. B.:\n  instar/local/alarm/area1/enable (Kamera, auf der der Broker läuft)\n  instar/10D1DC218F96/alarm/area1/enable (spezifische Kamera per LAN-MAC)\n  instar/all/alarm/area1/enable (alle Kameras im MQTT-Netz)\n- Die Kamera antwortet auf ein Status-Topic, z. B. instar/local/status/alarm/area1/enable.\n\n3. Externen Broker betreiben (optional)\n- Das Wiki zeigt eine Anleitung, wie Sie einen Mosquitto-Broker per Docker installieren, Benutzer-Authentifizierung mit mosquitto_passwd einrichten und die Kamera als Client verbinden.\n- Alternativen sind CloudMQTT (Cloud-Broker) oder der Einsatz in Systemen wie Node-RED, ioBroker, OpenHAB oder Homey.\n\n4. Testen und Debuggen\n- Mit Tools wie MQTT Explorer oder MQTT.fx können Sie sich mit dem Broker verbinden, Topics abonnieren und Befehle senden, um die Verbindung zu prüfen.\n\nVerwendete Quellen:\n- https://wiki.instar.com/de/Web_User_Interface/1080p_Serie/Netzwerk/MQTT/\n- https://wiki.instar.com/de/Erweitert/INSTAR_MQTT_Broker/Mosquitto/\n- https://wiki.instar.com/de/Erweitert/INSTAR_MQTT_Broker/Windows_macOS_und_LINUX_Apps/\n- https://wiki.instar.com/de/Erweitert/INSTAR_MQTT_Broker/Cloud_MQTT/\n\nHinweis: Die exakten Menüpfade können je nach Firmware und Kameraserie (Full HD vs. 2k+/WQHD mit MQTTv5) leicht abweichen. Wenn Sie mir sagen, welches Modell Sie haben und ob Sie einen internen oder externen Broker nutzen möchten, kann ich die Schritte genauer zuschneiden."}
+    answer:
+      So richten Sie den INSTAR MQTT-Broker ein. Es gibt im Wesentlichen zwei Wege: die Kamera selbst als internen MQTT-Broker nutzen oder die Kamera als Client an einen externen Broker (z. B. Mosquitto, CloudMQTT) anbinden.
+      
+      1. MQTT auf der Kamera aktivieren (WebUI)
+      - Öffnen Sie die Web-Benutzeroberfläche der Kamera und gehen Sie zu Netzwerk -> MQTT.
+      - Schalten Sie "MQTT aktivieren" ein. Der MQTT-Dienst ist standardmäßig deaktiviert.
+      - Standardmäßig nutzt die Kamera ihren internen Broker auf 127.0.0.1. Möchten Sie einen externen Broker verwenden, aktivieren Sie "Externen MQTT Broker verwenden" und tragen dort die Adresse und den Port ein (Standardport ohne TLS: 1883, mit TLS: 8883).
+      - Wenn Sie die Kamera selbst als Broker betreiben, muss die Authentifizierung aktiviert sein. Legen Sie Benutzername und Kennwort fest. Die Kamera als Client an einen fremden Broker anbinden, kann die Authentifizierung optional deaktiviert werden.
+      - Wichtig: Benutzername und Kennwort dürfen maximal 30 Zeichen lang sein, müssen alphanumerisch sein und unterstützen nur bestimmte Sonderzeichen (! # ( ) * - . / ? @ [ ] ^ _ { | } <). Umlaute und Zeichen wie ä ö ü " ' , > ; ~ $ § % + werden nicht unterstützt.
+      - Bei TLS-Verschlüsselung können Sie in diesem Menü das Serverzertifikat herunterladen oder ein eigenes Zertifikat hochladen.
+      
+      2. Thema- und Befehlsstruktur
+      - Jeder CGI-Befehl entspricht einem MQTT-Topic. Beispiel: Um den ersten Bewegungserkennungsbereich zu aktivieren, senden Sie an das Topic alarm/area1/enable die Payload {"val":"1"} (deaktivieren: {"val":"0"}).
+      - Voranstellen müssen Sie instar/ und dann die Kamera ansprechen, z. B.:
+        instar/local/alarm/area1/enable (Kamera, auf der der Broker läuft)
+        instar/10D1DC218F96/alarm/area1/enable (spezifische Kamera per LAN-MAC)
+        instar/all/alarm/area1/enable (alle Kameras im MQTT-Netz)
+      - Die Kamera antwortet auf ein Status-Topic, z. B. instar/local/status/alarm/area1/enable.
+      
+      3. Externen Broker betreiben (optional)
+      - Das Wiki zeigt eine Anleitung, wie Sie einen Mosquitto-Broker per Docker installieren, Benutzer-Authentifizierung mit mosquitto_passwd einrichten und die Kamera als Client verbinden.
+      - Alternativen sind CloudMQTT (Cloud-Broker) oder der Einsatz in Systemen wie Node-RED, ioBroker, OpenHAB oder Homey.
+      
+      4. Testen und Debuggen
+      - Mit Tools wie MQTT Explorer oder MQTT.fx können Sie sich mit dem Broker verbinden, Topics abonnieren und Befehle senden, um die Verbindung zu prüfen.
+      
+      Verwendete Quellen:
+      - https://wiki.instar.com/de/Web_User_Interface/1080p_Serie/Netzwerk/MQTT/
+      - https://wiki.instar.com/de/Erweitert/INSTAR_MQTT_Broker/Mosquitto/
+      - https://wiki.instar.com/de/Erweitert/INSTAR_MQTT_Broker/Windows_macOS_und_LINUX_Apps/
+      - https://wiki.instar.com/de/Erweitert/INSTAR_MQTT_Broker/Cloud_MQTT/
+      
+      Hinweis: Die exakten Menüpfade können je nach Firmware und Kameraserie (Full HD vs. 2k+/WQHD mit MQTTv5) leicht abweichen. Wenn Sie mir sagen, welches Modell Sie haben und ob Sie einen internen oder externen Broker nutzen möchten, kann ich die Schritte genauer zuschneiden.
+
+    cross-check:
+      terminal:      python=done  go=done
+      answer chars:  python=2850  go=3047
+      citations:     python=5  go=4  (want ≥1 both)
+
+== VERDICT: PASS ==
+  pairs checked: EN, DE
+EN: python ok (129.1 s, 3114 chars) / go (71.1 s, 630 events)
+DE: python ok (110.3 s, 2850 chars) / go (97.4 s, 818 events)
+  shape / first-status / search-before-tokens / terminal=done / token payload,
+  non-empty language-matched answers, ≥1 wiki.instar.com citation
+  — matched on BOTH sides for ALL pairs

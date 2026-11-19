@@ -817,12 +817,147 @@ next session resumes from a file, not from memory.*
   deviation. Step 2 is the first one where the running app actually talks
   to the camera.
 
-### Steps 2–7 — remaining scope (verified inventory, 2026-11-16)
+### Step 2 — Read-only `investigate_device` tool ✅ DONE 2026-11-20
 
-*Not step entries — Steps 2–7 of the plan (`go_migration.md` L903–L1034) are
-**not done**. The entry above records what Step 1 delivered. This block is
-the state of the code at `2077269` (clean tree), read, not remembered, so the
-next session resumes from a file: what exists, what is missing, where.*
+- **Delivered**
+  - `core/agent.go` (+202 lines): `investigateDevice` — the five Python
+    branches in the **exact** order (`agent.py` L384–426): unknown id
+    **first** (listing the 20 sorted ids), unconfigured camera
+    (`NO_CAMERA_MESSAGE`), read error (verbatim error text in the payload),
+    group (keys sorted non-digit-first-then-digits-as-ascending-integers,
+    fields folded in), flat (document order, `response="200"` protocol line
+    filtered, duplicate keys first-position/last-value) — success payloads
+    byte-pinned through `dumpsCompact(…, ensure_ascii=False)` and
+    **rune-sliced** to `MaxResponseLength` (default 10000). Plus
+    `InvestigateSchema()` (`command_id` only — URL/creds never model-visible),
+    `sortedInvestigateGroups`, `isAllDigits`, the `runTool` dispatch branch,
+    and `SystemPrompt`'s full assembly:
+    `BASE + " Always answer in {language}.\n" + CameraSystemRules + "\n" +
+    CommandReference()` — byte-exact with Python's `_system_prompt` up to
+    the Phase-9 codebase segment (deliberately still absent).
+  - `core/tools.go` (+136 lines): `dumpsCompact` — the JSON writer pinned
+    against `json.dumps` in the repo venv: compact separators, both
+    `ensure_ascii` modes (C0 controls short-escaped in **both**, NUL/0x1f
+    always `\u00XX`, DEL raw only under `False`, non-ASCII raw under `False`
+    / lowercase `\uXXXX` under `True`), astrals as correct surrogate pairs
+    (`𝄞` → `\ud834\udd1e`), Python-repr floats (`.0` suffix, `1e+300`).
+  - `core/camera.go` (+55 lines): the read path — `ReadCommand` with the
+    exact error families: 401 → `HTTP Error 401: Unauthorized` (the
+    `str(HTTPError)` shape), transport → `device request failed: …`, empty
+    200 body → `Device returned an empty response (check URL and
+    credentials)`, `response="N"≠200` → `Device rejected the request
+    (response='N')`.
+  - Shells: `app.go::StreamQuery` loads a **fresh `core.LoadSettings()`**
+    per call while holding the single-run slot and threads the `*Settings`
+    into the `Agent` (nil-tolerant → `NO_CAMERA` branch); `cmd/console` and
+    `cmd/ab_parity` do the same per run. A broken `.env` fails with Python's
+    verbatim `get_settings()` message as a structured `*ConfigError` —
+    never a silent default.
+  - Tests: `core/investigate_test.go` (NEW, 291 lines, 12 top-level tests —
+    10 `TestInvestigateDevice*` byte-pinned against `agent.py` L384–426,
+    driven by a `fakeCamera` httptest fixture that asserts the exact
+    `GET /param.cgi`, `cmd`-first query, `INSTAR-Config-Agent/1.0` UA, Basic
+    auth, and 404 for an unknown id; + the two `dumpsCompact` escape/float
+    pins). Prompt golden pins: `engine_test.go::fullSystemPrompt` (both
+    languages, asserted on the wire messages) and `TestPythonParity`
+    (`base_prompt`, `camera_rules`, `investigate_schema` vs the LIVE Python
+    reference).
+- **Green gate for the step (re-run at close 2026-11-20, not assumed):**
+  `gofmt` / `go vet` clean; `go test ./core/... -count=1` → `ok … 7.6 s`
+  (incl. the live-venv `TestPythonParity`); `uv run pytest
+  tests/test_main.py -q` → 8 passed, 4.28 s; `~/go/bin/wails build`
+  (production, `webkit2_41`) exit 0; **camera-less boot** — console driver
+  launched from a marker-less directory with only the wiki/LLM vars
+  exported (device lines absent): the model called `investigate_device` to
+  check the motion-detection state, received `NO_CAMERA_MESSAGE`, answered
+  the user that no camera is configured with the setup instructions,
+  terminal `done`, no config error; live A/B —
+  `uv run python tests/ab_parity_go.py` → **A/B PARITY PASS (EN, DE)** —
+  shape, terminal, payload, language, citations all match; transcript
+  `tests/reference_transcripts/ab_go_2026-11-20.txt`.
+- **Documented deviations (numbered, also in the plan tick)**
+  1. Missing `command_id` — **and a non-string value for it** — returns
+     exactly `"Tool call failed: missing 'command_id' argument"`. Python's
+     LangChain/pydantic surfaces its own validation-failure text at that
+     spot; we surface one stable, model-readable message. Pinned by
+     `TestInvestigateDeviceMissingAndNonStringCommandID`.
+  2. `isAllDigits` accepts ASCII digits only; Python's `str.isdigit()`
+     also accepts Unicode digits (`３`, `²`), so a hypothetical
+     non-ASCII-digit group key would bucket differently in the group sort.
+     No camera group key is a non-ASCII digit; divergence is unreachable in
+     practice and documented in-code.
+  3. The shells load Settings **per call** (fresh `LoadSettings()` per
+     `StreamQuery`/run) instead of Python's process-level `lru_cache`'d
+     `get_settings()`. Stricter, not looser: config edits take effect
+     without an app restart, and a broken env fails with the verbatim
+     message either way.
+  4. The `investigate_device` schema is compared **semantically** via
+     `canon()` (a sorted-key JSON round-trip) inside `TestPythonParity`,
+     not byte-compared — the two wire shapes are structurally identical
+     OpenAI tool definitions.
+  5. Branch-3 (read-error) payload texts are `str(exc)` parity, not free
+     translations: `HTTPError` → `HTTP Error 401: Unauthorized` (the
+     `str(HTTPError)` shape), transport → `device request failed: …`,
+     empty body / refusal line → the pinned guard strings. Documented
+     here as parity, listed for completeness.
+- **Verified parity, deliberately *not* deviations**
+  - The `writeJSONString` astral branch (surrogate pairs, lowercase hex) —
+    pinned against `json.dumps("𝄞")` = `\ud834\udd1e`.
+  - DEL (`\x7f`): `\u007f` under `ensure_ascii=True`, raw byte under
+    `False` — both modes pinned.
+  - `json.dumps(-0.0)` = `-0.0`: dropped from the Go special-case because
+    it's unreachable (a Go `-0.0` **literal** carries no sign bit, and the
+    live camera payload only ever carries strings, bools and string keys —
+    no `float64` reaches `dumpsCompact`); the reachable float behaviors
+    (`.0`, `1e+300`) stay pinned.
+  - Flat duplicate keys (first position, last value) and the
+    `response="200"` protocol line passing the guard but being filtered
+    from the flat fields — pinned.
+- **Issues hit & fixed**
+  1. **Surrogate-pair escape bug in `writeJSONString`.** The astral branch
+     computed the high surrogate as `0xd800 + (r>>10)&0x3ff` — forgetting
+     to subtract `0x10000` first — so `𝄞` escaped as `\ud874\udd1e` where
+     Python writes `\ud834\udd1e`. Caught before the gate by comparing
+     against `json.dumps` in the repo venv; fixed to `v := r - 0x10000` and
+     pinned in both modes by `TestDumpsCompactEscapeModes`.
+  2. **A `-0.0` float special-case that could never fire.** The first draft
+     pinned `json.dumps(-0.0) == "-0.0"` with a `math.Signbit` branch — but
+     in Go the `-0.0` **literal** does not carry the sign bit (only
+     arithmetic like `-1.0*0.0` does), so the branch was dead code and the
+     test line red. Since the live camera payload never carries a float at
+     all, the honest move was to delete both the special-case and the
+     `-0.0` fixture line, keeping the reachable behaviors pinned.
+  3. **My own test tripped Go's raw strings — twice.** Backtick strings do
+     not interpret `\n` or `\x7f`: the fixture bodies needed the
+     `+ "\n" +` idiom, and the expected raw-DEL byte needed a double-quoted
+     string that also carries the **JSON quote bytes** (the first fix
+     compared a bare `ab` against `"a<DEL>b"`). Neither the gate nor a
+     casual `t.Errorf` print made it obvious — a hex-dump probe
+     (`22 61 7f 62 22` vs `61 7f 62`) did. Rule now in the file comment:
+     literal escape *text* in backticks, real control *bytes* in
+     double-quotes.
+- **Time taken** three context-window sessions (implementation + first
+  green gate; surrogate fix + float revert + escape pins; test-string
+  traps + final gate run + this close) — active time ≈3 h combined
+  (tool, JSON writer, wire tests, five gates, live A/B, docs); no reliable
+  per-session clock kept.
+- **Difficulty read:** the tool branches were mechanical once Step 1's
+  primitives were in place — the real weight sat in the **byte-pinned JSON
+  writer**: escape tables, surrogate pairs, float reprs are exactly the
+  class of behavior where Go and Python diverge silently, and two of the
+  three bugs this step hit lived in my own tests, not the port.
+  Hex-probing both sides before trusting a printed string is now the
+  standing rule for parity work. Step 3 is first where the running app
+  can *act*: `proposeDeviceChanges` + the approval pause — everything it
+  needs (`ExecutePlan`, validators, wire events, the terminal fold) is
+  already in the tree.
+
+### Steps 3–7 — remaining scope (verified inventory, 2026-11-16, updated 2026-11-20)
+
+*Not step entries — Steps 3–7 of the plan are **not done** (Step 2 closed
+green on 2026-11-20, see the entry above). This block is the state of the
+code read, not remembered, so the next session resumes from a file: what
+exists, what is missing, where.*
 
 **Present in the tree — built by Step 1, wired to nothing**
 
@@ -851,12 +986,10 @@ next session resumes from a file: what exists, what is missing, where.*
 
 **Per-step state**
 
-- **Step 2 — `investigate_device` (read-only): absent.** `dispatch`
-  (core/agent.go:202) knows only `search_instar_wiki` / `scrape_wiki_page`;
-  the tool list (core/agent.go:86) exposes just those two; `SystemPrompt`
-  (core/agent.go:52–57) is base + language line — `CameraSystemRules` and
-  `CommandReference()` are never concatenated. `investigateDevice` does not
-  exist. `app.go::StreamQuery` (app.go:95) does not load per-call config.
+- **Step 2 — `investigate_device` (read-only): DONE 2026-11-20 ✅.** See the
+  step entry above: `investigateDevice` + dispatch + schema + full
+  `SystemPrompt` (core/agent.go), per-call `LoadSettings` in all three
+  shells, 12 new tests, five green gates including the live A/B pass.
 - **Step 3 — `propose_device_changes` + approval pause: absent.**
   `proposeDeviceChanges` does not exist; `core/approvals.go` (park/take/peek)
   does not exist; nothing pauses the loop or emits `EventApproval` — the
