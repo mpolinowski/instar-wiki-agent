@@ -952,12 +952,150 @@ next session resumes from a file, not from memory.*
   needs (`ExecutePlan`, validators, wire events, the terminal fold) is
   already in the tree.
 
-### Steps 3–7 — remaining scope (verified inventory, 2026-11-16, updated 2026-11-20)
+### Step 3 — `propose_device_changes` + approval pause ✅ DONE 2026-11-21
 
-*Not step entries — Steps 3–7 of the plan are **not done** (Step 2 closed
-green on 2026-11-20, see the entry above). This block is the state of the
-code read, not remembered, so the next session resumes from a file: what
-exists, what is missing, where.*
+- **Delivered**
+  - `core/approvals.go` (NEW, 161 lines): the process-wide parking store —
+    `ParkPlan` / `PeekPlan` / `TakePlan` / `ForgetPlan` under a `sync.Mutex`
+    (parity: the plan dict Python holds in graph state), plus
+    `changesJSON([]Change)` — the validator `changes` serializer, byte
+    matching the Python engine: entry order `command_id, key, params`,
+    `key` always present (normalized string, `null` for flat), `params`
+    lexicographically sorted (parity: `validate_params` returns
+    `dict(sorted(...))`); and the CPython-style invalid-JSON mapper
+    `pyJSONDecodeError(raw, err)` / `pySyntaxMessage` / `pyLineColumnChar`
+    (line/column/char from Go's `syntax.Offset` via CPython's own
+    line/column formula).
+  - `core/agent.go`: `ProposeSchema()` (docstring byte-exact with
+    `agent.py`, including the 96-char scheduleex line; `changes_json:
+    {type: "string"}`, required; appended LAST to the tools slice, parity
+    with the Python `tools` list); `proposeDeviceChanges` — the four
+    branches in `agent.py` L429–478 order: **(1)** no camera → pinned
+    `{"ok": false, "error": <NO_CAMERA_MESSAGE>}` (`ensure_ascii=True`);
+    **(2)** invalid JSON → `changes_json is not valid JSON: <mapped>`
+    (never a crash); **(3)** `ValidateChanges` `ValueError` text verbatim;
+    **(4)** success → `ok / status:"awaiting_user_approval" /
+    plan{plan_id, changes, created_at} / message` with
+    `ensure_ascii=False`, `", "` / `": "` separators, and `changes`
+    serialized **once** and reused verbatim in payload, parked plan and
+    approval event. `plan_id` = 12 lowercase hex (`NewPlanID`),
+    `created_at` = epoch float (`time.Now().UnixNano()/1e9`). `dispatch`
+    now returns `(string, *PendingPlan)`; the `RunStream` loop captures
+    the last valid plan (`activePlan`) and the terminal fork either parks
+    it and emits the terminal `approval` event
+    `{plan_id, changes, expires_in_seconds, pair}` (`pair` LAST — the wire
+    order `events_test` pins) or falls through to `done` as before.
+    `expires_in_seconds` = `MaxPlanAgeSeconds`, nil/0 →
+    `DefaultMaxPlanAgeSeconds` (600). propose itself NEVER parks and NEVER
+    writes — the camera is touched zero times (hit-counter pinned).
+  - Wire contract: `core/events.go::AgentEvent{PlanID, Changes
+    json.RawMessage, ExpiresInSeconds, Pair}` (`omitempty`, Pair last)
+    matches the TS `AgentEvent` member 1:1 — **no frontend edit needed
+    this step**.
+  - Tests: `core/propose_test.go` (NEW, 215 lines, 5 top-level):
+    3 mirrors of `test_camera.py` L480/L493/L510 — invalid plan (offending
+    field named, no plan object leaks, no awaiting, nothing parked),
+    awaiting-and-stored (12-hex id, key normalized `1` → `"1"`, parked
+    bytes re-findable via `PeekPlan`, exact message text), invalid JSON
+    (prefix byte-pinned) — plus the no-camera pinned branch (exact bytes)
+    and the one invalid-JSON case where Go and CPython provably agree
+    (empty input), pinned WHOLE-MESSAGE byte-exact
+    (`changes_json is not valid JSON: Expecting value: line 1 column 1
+    (char 0)`). All five run against a `countedDevice` httptest
+    hit-counter asserting zero camera I/O; the three success/park bytes
+    are asserted verbatim:
+    `[{"command_id": "mdattr", "key": "1", "params": {"enable": "1"}}]`.
+  - `core/parity_test.go`: `propose_schema` added to the exp map and
+    canon-compared against the LIVE `convert_to_openai_tool(a.
+    propose_device_changes)`; contract string
+    `"changes_json is not valid JSON: "` resolved by adding
+    `src_of(a.propose_device_changes)` to the source pool.
+  - `core/engine_test.go`: the pinned agent tool set went 3 → 4
+    (`propose_device_changes` LAST) — expected drift as the new tool
+    lands, now re-pinned.
+- **Green gate for the step (re-run at close 2026-11-21, not assumed):**
+  `gofmt` / `go vet ./...` clean; `go test ./...` → `ok
+  instar-wiki-agent-go/core 7.5 s` (incl. the live-venv
+  `TestPythonParity` with the new `propose_schema` pin — GREEN, meaning
+  the Go schema is canon-equal to the Python `@tool`'s OpenAI form);
+  `pytest tests/ -q` → 102 passed, 1 skipped; `~/go/bin/wails build`
+  (production, `webkit2_41`) exit 0; **camera-less boot** — console
+  driver from a marker-less directory (`/tmp/opencode/boot3`) with only
+  the wiki/LLM vars (device lines absent): the model called
+  `propose_device_changes`, received the no-camera error (quoting
+  INSTAR_DEVICE_URL / USERNAME / PASSWORD + restart instructions
+  verbatim), answered that the change could not be proposed, terminal
+  `done`, no config error; a second run (natural wording) had it call
+  `investigate_device` first, then propose — both returned the pinned
+  message, terminal clean.
+- **Documented deviations (numbered, also in the plan tick)**
+  1. Missing **or non-string** `changes_json` → exactly
+     `"Tool call failed: missing 'changes_json' argument"` (Step 2's
+     `command_id` idiom). Python's LangChain/pydantic surfaces its own
+     validation-failure text at that spot; we surface one stable,
+     model-readable message.
+  2. Invalid-JSON message: the prefix `changes_json is not valid JSON: `
+     is byte-pinned (the live mirror test asserts only
+     `"not valid JSON" in error`, and the parity harness checks the
+     prefix appears in the Python source). The text after it is
+     CPython-*style* but **mapped from Go's `json.SyntaxError`**:
+     `after top-level value` → `Extra data`, `invalid number` →
+     `Invalid number literal`, `invalid character` / `unexpected end` →
+     `Expecting value`, otherwise Go's own text — with line/column/char
+     computed from the input + Go's byte offset using CPython's own
+     formula. Go and CPython flag the same input at different offsets in
+     some cases (verified live: `1 2` → CP `Extra data (char 2)` vs Go
+     offset 3; `[1` → CP `Expecting ',' delimiter (char 2)` vs Go
+     offset 2), so the tail is guaranteed byte-exact only where the two
+     provably agree — pinned for EMPTY input (`Expecting value:
+     line 1 column 1 (char 0)`). A documented deviation, not a parity
+     break: the model sees the same prefix, a parse-error tail, and a
+     loop-continuing tool result either way.
+- **Verified parity (not deviations)**
+  - `TestPythonParity::propose_schema` — canon JSON equality vs the
+    live Python `convert_to_openai_tool` (2026-11-21): green.
+  - Success payload structure byte-matching the Python template: key
+    order, `", "` / `": "` separators, `ensure_ascii=False`, the exact
+    two-literal message, `created_at` as a JSON number (both Go float
+    renderings — `…0`-suffixed and `FormatFloat('g')` — are legal JSON,
+    verified by `json.Unmarshal` in the test, no string scraping).
+  - Parked `changes` bytes identical to the Python engine's
+    `validate_changes` output: entry order `command_id, key, params`,
+    key normalized (int → `"1"`), params sorted — asserted verbatim in
+    the payload AND re-read from the parked plan.
+- **Issues hit & fixed**
+  1. **First-draft `propose_test.go` build error** — two call sites used
+     `countedDevice(t)` in a single-value context while the helper
+     returns `(Settings, hits)`; caught by `go vet` before the gate
+     (2026-11-21); fixed by unpacking.
+  2. **A pre-existing wire pin went red on purpose** —
+     `TestEngine_DirectAnswer_WireAndEventParity` pinned the agent tool
+     count at 3 (search/scrape/investigate). The fourth tool made it
+     fail, which is exactly the pin doing its job; updated to 4 and
+     added the `tools[3].name == "propose_device_changes"` assertion so
+     the new tool's *position* can't silently move.
+- **Time taken** two context-window sessions (port + tests; call-site
+  fix + five gates + camera-less boot runs + this close) — active time
+  ≈2.5 h combined (port, parking store, error mapper, five tests, gate,
+  boot, docs); no reliable per-session clock kept.
+- **Difficulty read:** mostly mechanical once Step 1's primitives and
+  Step 2's `dumpsCompact` were in place — four ordered branches, one
+  store, one terminal fork. The single real decision was **what to pin
+  on the invalid-JSON tail**: pinning Go's own text would be a silent
+  divergence from what a Python user has seen, so the mapper renders
+  CPython's shape and we pin byte-exact only where both parsers agree
+  (empty input) and prefix-only elsewhere. The parking store is
+  deliberately process-wide and mutex-guarded, mirroring Python's
+  single-graph-state model; Step 4 consumes it through `TakePlan`
+  exactly once. Step 4 is the door: `ResolveApproval` becomes the ONLY
+  entry to `ExecutePlan` — the server-side gates live there.
+
+### Steps 4–7 — remaining scope (verified inventory, 2026-11-16, updated 2026-11-21)
+
+*Not step entries — Steps 4–7 of the plan are **not done** (Step 3 closed
+green on 2026-11-21, Step 2 on 2026-11-20, see the entries above). This
+block is the state of the code read, not remembered, so the next session
+resumes from a file: what exists, what is missing, where.*
 
 **Present in the tree — built by Step 1, wired to nothing**
 
@@ -971,10 +1109,11 @@ exists, what is missing, where.*
 - `NoCameraMessage` guard (core/camera.go:144): present, never triggered.
 - `CameraSystemRules` (core/config.go:76): present verbatim, never appended
   to any prompt.
-- Wire contract fully declared, never emitted: `EventApproval`
-  (core/events.go:15), the approval field block (core/events.go:41–44), the
-  `ApprovalEvent` constructor (core/events.go:73), and
-  `StatusExecuting` / `StatusRejecting` (core/events.go:25–26).
+- Wire contract for the gate: `EventApproval` (core/events.go:15) is now
+  EMITTED by the `RunStream` terminal fork (Step 3); the approval field
+  block (core/events.go:41–44), the `ApprovalEvent` constructor
+  (core/events.go:73) and `StatusExecuting` / `StatusRejecting`
+  (core/events.go:25–26) stay declared until Steps 4–5 wire them.
 - The engine's terminal fold already *handles* approval: `collect()`
   (core/agent.go:254) ends the run on `EventApproval` and returns
   `ApprovalPending` (core/agent.go:276–279, :296–298). When the tools land,
@@ -990,10 +1129,12 @@ exists, what is missing, where.*
   step entry above: `investigateDevice` + dispatch + schema + full
   `SystemPrompt` (core/agent.go), per-call `LoadSettings` in all three
   shells, 12 new tests, five green gates including the live A/B pass.
-- **Step 3 — `propose_device_changes` + approval pause: absent.**
-  `proposeDeviceChanges` does not exist; `core/approvals.go` (park/take/peek)
-  does not exist; nothing pauses the loop or emits `EventApproval` — the
-  fold above is the only ready piece.
+- **Step 3 — `propose_device_changes` + approval pause: DONE 2026-11-21 ✅.**
+  See the step entry above: `proposeDeviceChanges` + `ProposeSchema` + the
+  terminal fork in `core/agent.go`, the parking store + `changesJSON` +
+  invalid-JSON mapper in `core/approvals.go`, 5 new byte-pinned tests in
+  `core/propose_test.go`, parity harness green on `propose_schema`, five
+  green gates including the camera-less boot calling the new tool.
 - **Step 4 — `ResolveApproval` + server-side gates: absent.** app.go binds
   `startup` (:55), `shutdown` (:62), `StopQuery` (:77), `StreamQuery` (:95),
   `OpenURL` (:139) — that is the whole list. No resume path; the single-run
@@ -1004,17 +1145,18 @@ exists, what is missing, where.*
   `approvalFormat.ts`, no composer lock. Of the step's five surfaces
   (panel, formatter, strings, wire types, lock) the strings and wire types
   already exist; the panel, formatter and lock are what's left.
-- **Step 6 — invariant suite (httptest camera + scripted LLM): absent.** No
-  camera test file in core/ (only `commands_test.go` / `settings_test.go`);
-  no httptest fixture; the zero-writes-before / single-write-after
-  invariants have nothing to exercise yet — that includes the first direct
-  `ExecutePlan` coverage flagged above.
+- **Step 6 — invariant suite (httptest camera + scripted LLM): absent.**
+  Camera test files now exist (`investigate_test.go`, `propose_test.go`)
+  with an httptest hit-counter fixture proving propose makes ZERO requests;
+  but the zero-writes-before / single-write-after invariants still have
+  nothing to exercise — `ExecutePlan` remains the only path without a
+  direct test, which Step 6 owns.
 - **Step 7 — Close + live check: deferred by design.** No camera is
   reachable from this box, so per the plan's own fallback
   (`go_migration.md` L1027–L1029) the Step-6 httptest suite is the exit
   criterion and the live check stands as a recorded deferral. The Phase 8
   lines of the §9 checklist stay deliberately unticked.
 
-**Where to resume:** Step 2 is the first missing piece, and everything it
-depends on — registry, settings, wire events, prompt segments, the terminal
-fold — is already in the tree and tested.
+**Where to resume:** Step 4 (`ResolveApproval`) is the first missing piece,
+and everything it depends on — the parking store, `ExecutePlan`, the
+terminal fork, the wire contract — is already in the tree and tested.

@@ -1000,6 +1000,45 @@ last value), and `response="200"` passing the guard.
 green (mirror the three propose tests in `test_camera.py`) → plan ✅ + report
 entry + commit.
 
+— **Done (2026-11-21) ✅** `proposeDeviceChanges` in `core/agent.go` (the
+four branches in exact Python order — `agent.py` L429–478: no-camera pinned
+FIRST, invalid-JSON mapped through the CPython-style renderer,
+`ValidateChanges` text verbatim, success → `{ok, status, plan{plan_id,
+changes, created_at}, message}` (status = `awaiting_user_approval`) with
+`changes` serialized once and reused in payload + parked plan),
+`ProposeSchema()` (docstring byte-exact incl. the 96-char line, `changes_json`
+string-only, appended LAST to the tools slice), `dispatch` now returns
+`(string, *PendingPlan)`, and the `RunStream` terminal fork: when the last
+valid proposal wins it parks it and the turn terminates with the
+`approval` event `{plan_id, changes, expires_in_seconds, pair}` (pair last —
+wire order pinned by `events_test`), otherwise the existing `done` path.
+`core/approvals.go` (NEW): `sync.Mutex`-guarded park/take/peek/forget store,
+`changesJSON` (entry order `command_id, key, params`, key always present /
+normalized, params lexicographic — byte matching `validate_changes`/
+`validate_params`), and the invalid-JSON mapper (`pyJSONDecodeError` +
+`pyLineColumnChar` from Go's `syntax.Offset`). Propose NEVER writes and NEVER
+parks itself — the hit-counter fixture asserts zero camera I/O. Tests:
+`core/propose_test.go` (NEW, 5 tests: the three `test_camera.py` mirrors at
+L480/L493/L510 + the no-camera pinned bytes + the empty-input invalid-JSON
+message whole-message byte-exact); `core/parity_test.go` gains
+`propose_schema` (canon-equal to the LIVE `convert_to_openai_tool`) + the
+`changes_json is not valid JSON: ` contract string; `core/engine_test.go`
+pins the tool set at 4 with `propose_device_changes` last. Gate (2026-11-21,
+re-run at close, not assumed): `go vet ./...` clean; `go test ./...` ok
+7.5 s (incl. live-venv `TestPythonParity`); `pytest tests/ -q` 102 passed;
+`~/go/bin/wails build` exit 0; camera-less boot from a marker-less directory
+— the model called `propose_device_changes`, got the pinned no-camera error
+verbatim, answered the user, terminal `done`, no config error.
+Documented deviations: (1) missing **or non-string** `changes_json` →
+exactly `"Tool call failed: missing 'changes_json' argument"` (Step-2
+`command_id` idiom — Python surfaces its own pydantic text there); (2) the
+invalid-JSON tail is CPython-*style* but MAPPED from Go's `SyntaxError`
+(message + offset, CPython's line/column formula) — the prefix is
+byte-pinned and the tail is byte-exact only where both parsers provably
+agree (empty input pinned whole-message); Go and CPython can flag the same
+input at different offsets (`1 2`, `[1`), so those tails are documented,
+not hidden.
+
 #### Step 4 — `resolveApproval` Wails method + server-side gates
 
 - `app.go`: bound method `ResolveApproval(planID, decision string)` —
