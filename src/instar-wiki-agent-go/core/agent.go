@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // wikiPair is one language's baked endpoints (§4.4): the page base for
@@ -151,6 +152,75 @@ func (a *Agent) investigateDevice(args map[string]any) string {
 	return string(dumped)
 }
 
+// proposeDeviceChanges — approval-gated planning (parity with Python's
+// propose_device_changes, agent.py): validate a PROPOSED plan without
+// writing it. Branch order and payloads are byte-exact with the source:
+//
+//  1. no camera      → {"ok": false, "error": <NoCameraMessage>}
+//  2. bad changes_json → {"ok": false, "error": "changes_json is not valid JSON: <CPython text>"}
+//  3. validation     → {"ok": false, "error": <validate_changes message, verbatim>}
+//  4. success        → {"ok": true, "status": "awaiting_user_approval",
+//                       "plan": {"plan_id", "changes", "created_at"},
+//                       "message": "No device changes have been made. ..."}
+//
+// ensure_ascii=True on the failure branches, False on success — exactly as
+// in the Python json.dumps calls. The second return is the validated plan;
+// nil on every branch but success, and it is RunStream (the port of
+// tool_node) that folds the LAST valid plan of the turn and parks it at the
+// terminal — Python's approval_node does the same at the END edge.
+func (a *Agent) proposeDeviceChanges(args map[string]any) (string, *PendingPlan) {
+	if a.Settings == nil || !a.Settings.Device.Configured() {
+		// Python: `if not settings.device.configured`.
+		return dumpsCompact(jsonObject{
+			{key: "ok", val: false},
+			{key: "error", val: NoCameraMessage},
+		}, true), nil
+	}
+	raw, isString := args["changes_json"].(string)
+	if !isString {
+		// Documented deviation: Python's @tool raises a pydantic body here;
+		// the model-facing text follows the investigate_device convention
+		// ("Tool call failed: missing 'command_id' argument").
+		return "Tool call failed: missing 'changes_json' argument", nil
+	}
+	var decoded any
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+		return dumpsCompact(jsonObject{
+			{key: "ok", val: false},
+			{key: "error", val: "changes_json is not valid JSON: " + pyJSONDecodeError(raw, err)},
+		}, true), nil
+	}
+	changes, err := ValidateChanges(decoded)
+	if err != nil {
+		return dumpsCompact(jsonObject{
+			{key: "ok", val: false},
+			{key: "error", val: err.Error()},
+		}, true), nil
+	}
+	planID := NewPlanID()
+	createdAt := float64(time.Now().UnixNano()) / 1e9 // parity: time.time()
+	// Serialize ONCE and reuse: the same "changes" bytes must reach the
+	// model's plan, the parked plan and the approval event (no drift).
+	changesBytes := changesJSON(changes)
+	out := dumpsCompact(jsonObject{
+		{key: "ok", val: true},
+		{key: "status", val: "awaiting_user_approval"},
+		{key: "plan", val: jsonObject{
+			{key: "plan_id", val: planID},
+			{key: "changes", val: json.RawMessage(changesBytes)},
+			{key: "created_at", val: createdAt},
+		}},
+		{key: "message", val: "No device changes have been made. The user must review and " +
+			"approve this plan before anything is written to the camera."},
+	}, false)
+	return out, &PendingPlan{
+		PlanID:      planID,
+		Changes:     changes,
+		ChangesJSON: changesBytes,
+		CreatedAt:   createdAt,
+	}
+}
+
 // investigateGroupEntry — one parsed group with its pre-computed
 // Python-style sort key: (isDigit, intValue, keyString).
 type investigateGroupEntry struct {
@@ -219,6 +289,45 @@ func InvestigateSchema() map[string]any {
 	}
 }
 
+// ProposeSchema — the model-visible schema, byte-exact with the Python
+// @tool (docstring verbatim from agent.py's propose_device_changes,
+// including the truncated "P...96 chars" scheduleex example; verified with
+// langchain_core's convert_to_openai_tool in the live .venv — parity).
+// Appended LAST to the tools list, matching Python's _tools_for order.
+func ProposeSchema() map[string]any {
+	return map[string]any{
+		"type": "function",
+		"function": map[string]any{
+			"name": "propose_device_changes",
+			"description": `Validate a proposed camera configuration plan WITHOUT writing it.
+
+Input: a JSON string of an array of change objects:
+  {"command_id": "<id>", "key"?: <area|type|ename>, "params": {field: value}}
+- flat commands (e.g. odattr, alarmattr) have no "key".
+  e.g. {"command_id": "odattr", "params": {"enable": "1"}}
+- group commands must include "key":
+  {"command_id": "mdattr", "key": 1, "params": {"enable": "1", "s": "85"}}
+  {"command_id": "scheduleex", "key": "planrec", "params": {"week0": "P...96 chars"}}
+- each command appears AT MOST ONCE per key in a plan: to change several
+  fields of one command, bundle them all into that entry's "params".
+  e.g. {"command_id": "alarmattr", "params": {"linkperson": "1", "armed": "1"}}
+
+This tool NEVER writes to the camera. It returns the validated plan and
+the program pauses; the user must press "Approve" (or "Reject") before
+anything is written to the camera.`,
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"changes_json": map[string]any{
+						"type": "string",
+					},
+				},
+				"required": []string{"changes_json"},
+			},
+		},
+	}
+}
+
 // isAllDigits — non-empty, every rune '0'..'9'. (Python's str.isdigit()
 // is wider; see the divergence note on investigateDevice.)
 func isAllDigits(s string) bool {
@@ -260,18 +369,21 @@ func (a *Agent) RunStream(ctx context.Context, query string, emit func(AgentEven
 	prompt := a.SystemPrompt(language)
 	search := NewSearchTool(wikiAPI, wikiBase) // per-run, from the decision (§4.4)
 	// Tool order must match Python's _tools_for (for the tools this build
-	// implements): search, scrape, investigate_device.
+	// implements): search, scrape, investigate_device, propose_device_changes.
 	tools := []map[string]any{
 		search.Schema(),
 		a.Scrape.Schema(),
 		InvestigateSchema(),
+		ProposeSchema(),
 	}
 	messages := []Message{SystemMessage(prompt), UserMessage(query)}
 
 	// The ReAct loop — parity with route_after_agent: tool_calls on the
-	// last AIMessage ⇒ back to the tool step; otherwise END. Python has no
+	// last AIMessage ⇒ back to the tool step; otherwise END (where Python
+	// also checks the pending plan → approval edge). Python has no
 	// iteration cap; neither do we.
 	full := ""
+	activePlan := (*PendingPlan)(nil) // tool_node: plan carries across turns, last valid wins
 	for {
 		turn, streamErr := a.streamTurn(ctx, messages, tools, func(ch StreamChunk) {
 			// The event rule, ported from _iter_answer_events:
@@ -300,12 +412,37 @@ func (a *Agent) RunStream(ctx context.Context, query string, emit func(AgentEven
 		// are fed back as text; the loop keeps going.
 		messages = append(messages, turn)
 		for _, call := range turn.ToolCalls {
-			messages = append(messages, ToolMessage(
-				call.Function.Name,
-				call.ID,
-				a.dispatch(search, call.Function.Name, call.Function.Arguments),
-			))
+			// tool_node: the ToolMessage is the model's view (Python folds
+			// the plan into graph state separately — invisible to the model
+			// beyond the payload text it does see).
+			out, plan := a.dispatch(search, call.Function.Name, call.Function.Arguments)
+			if plan != nil {
+				activePlan = plan // last VALID propose of the turn wins
+			}
+			messages = append(messages, ToolMessage(call.Function.Name, call.ID, out))
 		}
+	}
+
+	// route_after_agent: no tool_calls AND a pending plan ⇒ approval, not
+	// END. Ported here: the model stopped calling tools while a validated
+	// proposal from this turn is parked — emit the "approval" terminal
+	// event (the UI pause) instead of "done". Python takes exactly this
+	// edge; the interrupt payload the Go wire carries is the pre-wired
+	// AgentEvent approval shape (PlanID / Changes / ExpiresInSeconds / Pair).
+	if activePlan != nil {
+		ParkPlan(*activePlan)
+		expires := DefaultMaxPlanAgeSeconds // parity: settings.max_plan_age_seconds
+		if a.Settings != nil && a.Settings.MaxPlanAgeSeconds > 0 {
+			expires = a.Settings.MaxPlanAgeSeconds
+		}
+		emit(AgentEvent{
+			Kind:             EventApproval,
+			PlanID:           activePlan.PlanID,
+			Changes:          activePlan.ChangesJSON,
+			ExpiresInSeconds: expires,
+			Pair:             pair, // Pair last — events_test.go pins the field order
+		})
+		return nil
 	}
 
 	emit(AgentEvent{Kind: EventDone, Text: full, Pair: pair})
@@ -381,30 +518,35 @@ func (a *Agent) streamTurn(ctx context.Context, messages []Message, tools []map[
 //   - "Tool not found: {name}" — unknown name, loop keeps going
 //   - "Tool call failed: {exc}" — a tool-level failure handed back to the
 //     model instead of crashing the turn
-func (a *Agent) dispatch(search SearchTool, name, argsRaw string) string {
+func (a *Agent) dispatch(search SearchTool, name, argsRaw string) (string, *PendingPlan) {
 	args, err := decodeToolArgs(argsRaw)
 	if err != nil {
-		return "Tool call failed: " + err.Error()
+		return "Tool call failed: " + err.Error(), nil
 	}
 	switch name {
 	case "search_instar_wiki":
 		out, runErr := search.Run(args)
 		if runErr != nil {
-			return "Tool call failed: " + runErr.Error()
+			return "Tool call failed: " + runErr.Error(), nil
 		}
-		return out
+		return out, nil
 	case "scrape_wiki_page":
 		out, runErr := a.Scrape.Run(args)
 		if runErr != nil {
-			return "Tool call failed: " + runErr.Error()
+			return "Tool call failed: " + runErr.Error(), nil
 		}
-		return out
+		return out, nil
 	case "investigate_device":
 		// All failure modes are DATA (json payload with ok: false), so
 		// there is no error channel here — exactly like Python's tool.
-		return a.investigateDevice(args)
+		return a.investigateDevice(args), nil
+	case "propose_device_changes":
+		// Failure branches are likewise pure data; the success branch
+		// additionally yields the validated plan, which RunStream folds
+		// (last valid wins) and parks at the terminal approval edge.
+		return a.proposeDeviceChanges(args)
 	default:
-		return "Tool not found: " + name
+		return "Tool not found: " + name, nil
 	}
 }
 

@@ -345,8 +345,8 @@ func TestEngine_DirectAnswer_WireAndEventParity(t *testing.T) {
 		t.Errorf("agent stream = %v, want true", got)
 	}
 	atools, _ := c1["tools"].([]any)
-	if len(atools) != 3 {
-		t.Fatalf("agent tools len = %d, want 3 (search, scrape, investigate)", len(atools))
+	if len(atools) != 4 {
+		t.Fatalf("agent tools len = %d, want 4 (search, scrape, investigate, propose)", len(atools))
 	}
 	if got := dig(t, c1, "tools", 0, "function", "name"); got != "search_instar_wiki" {
 		t.Errorf("agent tool[0] = %v", got)
@@ -356,6 +356,10 @@ func TestEngine_DirectAnswer_WireAndEventParity(t *testing.T) {
 	}
 	if got := dig(t, c1, "tools", 2, "function", "name"); got != "investigate_device" {
 		t.Errorf("agent tool[2] = %v", got)
+	}
+	// propose is the LAST tool (parity: agent.py appends it to the tools list).
+	if got := dig(t, c1, "tools", 3, "function", "name"); got != "propose_device_changes" {
+		t.Errorf("agent tool[3] = %v", got)
 	}
 	// The investigate_device description is model-visible contract text — pin
 	// its exact wording (parity: convert_to_openai_tool output).

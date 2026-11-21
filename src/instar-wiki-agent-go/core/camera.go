@@ -317,24 +317,28 @@ func buildWrite(command *CameraCommand, key *string, current map[string]string, 
 	return params, nil
 }
 
-// failure — a JSON-serialisable plan failure (parity: _failure).
-func failure(error string, partial bool) map[string]any {
-	result := map[string]any{"ok": false, "error": error}
+// failure — a plan failure in the exact _failure shape (ok, error, then the
+// partial-write warning). jsonObject, not a map: the result gets serialized
+// with dumpsCompact, and a map would render as literal "null" there.
+func failure(error string, partial bool) jsonObject {
+	result := jsonObject{{key: "ok", val: false}, {key: "error", val: error}}
 	if partial {
-		result["warning"] = "Some writes may have already landed; inspect the camera."
+		result = append(result, jsonField{key: "warning", val: "Some writes may have already landed; inspect the camera."})
 	}
 	return result
 }
 
 // ExecutePlan — execute a validated plan against the camera: write each
-// change, then read the settings back to verify. Returns a
-// JSON-serialisable result (parity: execute_plan).
+// change, then read the settings back to verify. Returns the result in
+// execute_plan's exact key order: ok, results, [verification, (warning |
+// executed_at)] — a jsonObject, because the resume path serializes it with
+// dumpsCompact for the ground-truth message and a map would go to "null".
 //
 // changes is a raw plan (re-validated here as a defence in depth). This is
 // the ONLY function that writes to the device. Nothing is written until a
 // specific change has been read + built successfully, and a malformed change
 // aborts the whole plan before any further write.
-func ExecutePlan(s *Settings, changes any) (map[string]any, error) {
+func ExecutePlan(s *Settings, changes any) (jsonObject, error) {
 	validated, err := ValidateChanges(changes)
 	if err != nil {
 		return failure(fmt.Sprintf("Plan validation failed: %v", err.Error()), false), nil
@@ -389,33 +393,41 @@ func ExecutePlan(s *Settings, changes any) (map[string]any, error) {
 	}
 
 	// Phase 2: send the writes.
-	results := []any{}
+	results := []jsonObject{}
 	for _, w := range writes {
 		if _, sendErr := DeviceRequest(s, CGIPath, w.params); sendErr != nil {
-			results = append(results, map[string]any{
-				"command": label(w),
-				"applied": false,
-				"error":   sendErr.Error(),
+			results = append(results, jsonObject{
+				{key: "command", val: label(w)},
+				{key: "applied", val: false},
+				{key: "error", val: sendErr.Error()},
 			})
-			return map[string]any{
-				"ok":      false,
-				"results": results,
-				"warning": "Stopped on the first failed write; earlier writes may have landed.",
+			return jsonObject{
+				{key: "ok", val: false},
+				{key: "results", val: results},
+				{key: "warning", val: "Stopped on the first failed write; earlier writes may have landed."},
 			}, nil
 		}
-		results = append(results, map[string]any{
-			"command": label(w),
-			"applied": true,
+		results = append(results, jsonObject{
+			{key: "command", val: label(w)},
+			{key: "applied", val: true},
 		})
 	}
 
 	// Phase 3: read back and verify the overwritten fields.
-	verification := map[string]any{}
+	// verification keeps label order (Python: dict insertion order = writes
+	// order); expected/got iterate the override keys SORTED — commands.py's
+	// validate_params stored them sorted, and json.dumps keeps dict order.
+	verification := jsonObject{}
+	allVerified := true
 	for _, w := range writes {
 		l := label(w)
 		afterBody, readErr := ReadCommand(s, w.command.ID)
 		if readErr != nil {
-			verification[l] = map[string]any{"verified": false, "error": fmt.Sprintf("unable to read back: %v", readErr.Error())}
+			allVerified = false
+			verification = append(verification, jsonField{key: l, val: jsonObject{
+				{key: "verified", val: false},
+				{key: "error", val: fmt.Sprintf("unable to read back: %v", readErr.Error())},
+			}})
 			continue
 		}
 		var after map[string]string
@@ -431,48 +443,51 @@ func ExecutePlan(s *Settings, changes any) (map[string]any, error) {
 		if after == nil {
 			after = map[string]string{}
 		}
-		matches := len(w.overrides) > 0
-		for field, value := range w.overrides {
-			got, present := after[field]
-			if !present || got != value {
-				matches = false
-				break
-			}
+		keys := make([]string, 0, len(w.overrides))
+		for k := range w.overrides {
+			keys = append(keys, k)
 		}
-		gotFields := map[string]any{}
-		for field := range w.overrides {
+		sort.Strings(keys)
+		// expected/got are COMPLETE (Python: two independent comprehensions —
+		// no early exit on a mismatch), and matches is Python's all() over
+		// the items: empty overrides ⇒ verified True.
+		expected := jsonObject{}
+		gotObj := jsonObject{}
+		for _, field := range keys {
+			expected = append(expected, jsonField{key: field, val: w.overrides[field]})
 			if v, present := after[field]; present {
-				gotFields[field] = v
+				gotObj = append(gotObj, jsonField{key: field, val: v})
 			} else {
-				gotFields[field] = nil
+				gotObj = append(gotObj, jsonField{key: field, val: nil}) // after.get(f) → null
 			}
 		}
-		verification[l] = map[string]any{
-			"verified": matches,
-			"expected": w.overrides,
-			"got":      gotFields,
+		matches := true
+		for _, field := range keys {
+			if v, present := after[field]; !present || v != w.overrides[field] {
+				matches = false
+			}
 		}
-	}
-
-	allVerified := true
-	for _, item := range verification {
-		v, ok := item.(map[string]any)["verified"].(bool)
-		if !ok || !v {
+		if !matches {
 			allVerified = false
-			break
 		}
+		verification = append(verification, jsonField{key: l, val: jsonObject{
+			{key: "verified", val: matches},
+			{key: "expected", val: expected},
+			{key: "got", val: gotObj},
+		}})
 	}
 
-	result := map[string]any{
-		"ok":           allVerified,
-		"results":      results,
-		"verification": verification,
+	result := jsonObject{
+		{key: "ok", val: allVerified},
+		{key: "results", val: results},
+		{key: "verification", val: verification},
 	}
 	if !allVerified {
-		result["warning"] = "The camera read back different values than proposed. Inspect the camera before retrying."
+		result = append(result, jsonField{key: "warning", val: "The camera read back different values than proposed. Inspect the camera before retrying."})
 	} else {
+		// parity: time.time() seconds-with-fraction, rendered by writePyFloat.
 		now := time.Now()
-		result["executed_at"] = float64(now.Unix()) + float64(now.Nanosecond())/1e9
+		result = append(result, jsonField{key: "executed_at", val: float64(now.Unix()) + float64(now.Nanosecond())/1e9})
 	}
 	return result, nil
 }

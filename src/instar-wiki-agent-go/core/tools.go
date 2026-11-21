@@ -453,6 +453,11 @@ func writeJSONValue(b *strings.Builder, v any, ascii bool) {
 			writeJSONValue(b, e, ascii)
 		}
 		b.WriteByte(']')
+	case json.RawMessage:
+		// Pre-serialized JSON spliced verbatim: a plan's "changes" bytes
+		// (changesJSON) — identical bytes in the success payload, the
+		// parked plan, and the approval event.
+		b.Write(t)
 	default:
 		// Unreachable for the known payload shapes; stay deterministic
 		// rather than panic deep inside a tool call.

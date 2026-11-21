@@ -27,6 +27,7 @@ func TestPythonParity(t *testing.T) {
 		"search_schema":     SearchTool{}.Schema(),
 		"scrape_schema":     ScrapeTool{}.Schema(),
 		"investigate_schema": InvestigateSchema(),
+		"propose_schema":    ProposeSchema(),
 		"evaluator_schema":  EvaluatorToolSchema(),
 		"evaluator_failure": EvaluatorExhaustedMessage,
 		"contract_strings": []string{
@@ -37,6 +38,7 @@ func TestPythonParity(t *testing.T) {
 			"... [truncated]",
 			"Tool not found: ",
 			"Tool call failed: ",
+			"changes_json is not valid JSON: ",
 		},
 	}
 	payload, err := json.Marshal(exp)
@@ -126,6 +128,8 @@ if canon(convert_to_openai_tool(a.scrape_wiki_page)) != canon(exp["scrape_schema
     fails.append(("scrape_wiki_page schema", json.dumps(exp["scrape_schema"], sort_keys=True), json.dumps(convert_to_openai_tool(a.scrape_wiki_page), sort_keys=True)))
 if canon(convert_to_openai_tool(a.investigate_device)) != canon(exp["investigate_schema"]):
     fails.append(("investigate_device schema", json.dumps(exp["investigate_schema"], sort_keys=True), json.dumps(convert_to_openai_tool(a.investigate_device), sort_keys=True)))
+if canon(convert_to_openai_tool(a.propose_device_changes)) != canon(exp["propose_schema"]):
+    fails.append(("propose_device_changes schema", json.dumps(exp["propose_schema"], sort_keys=True), json.dumps(convert_to_openai_tool(a.propose_device_changes), sort_keys=True)))
 
 # 4. The evaluator's tool schema: the FULL wire shape of what LangChain
 #    sends (convert_to_openai_tool of the model_schema pydantic model) —
@@ -166,10 +170,10 @@ def src_of(f):
     except TypeError:
         return inspect.getsource(f.func)
 
-tool_source = src_of(a.make_search_tool) + src_of(a.scrape_wiki_page) + src_of(a.tool_node)
+tool_source = src_of(a.make_search_tool) + src_of(a.scrape_wiki_page) + src_of(a.tool_node) + src_of(a.propose_device_changes)
 for s in exp["contract_strings"]:
     if s not in tool_source:
-        fails.append(("contract string", repr(s), "not found in make_search_tool/scrape_wiki_page/tool_node source"))
+        fails.append(("contract string", repr(s), "not found in make_search_tool/scrape_wiki_page/tool_node/propose_device_changes source"))
 
 if fails:
     for name, go, py in fails:
