@@ -453,6 +453,18 @@ func writeJSONValue(b *strings.Builder, v any, ascii bool) {
 			writeJSONValue(b, e, ascii)
 		}
 		b.WriteByte(']')
+	case []jsonObject:
+		// ExecutePlan's "results" field is this concrete type (camera.go);
+		// Python's json.dumps renders the list of dicts — an unhandled type
+		// here would silently serialize as "null" in the ground-truth message.
+		b.WriteByte('[')
+		for i, e := range t {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			writeJSONValue(b, e, ascii)
+		}
+		b.WriteByte(']')
 	case json.RawMessage:
 		// Pre-serialized JSON spliced verbatim: a plan's "changes" bytes
 		// (changesJSON) — identical bytes in the success payload, the

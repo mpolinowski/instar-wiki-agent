@@ -1066,6 +1066,49 @@ rejected / expired / executes-and-consumes / failed-report), with the
 zero-writes invariants holding at engine level → plan ✅ + report entry +
 commit.
 
+— **Done (2026-11-30) ✅** `core/resume.go` (NEW, 129 lines):
+`Resume(ctx, planID, decision, emit)` — cue BEFORE consumption (approve →
+`status executing`, reject → `status rejecting`), invalid decision → a
+single `error` event `"decision must be 'approve' or 'reject'"` with the
+parked plan untouched, not-found → `error` with the pinned
+`planNotFoundMessage` (`it may already have been decided or expired`) and
+the WHOLE store cleared (documented Go/Rust divergence — Python's
+`approval_node` rejects and routes back); approved-and-unexpired →
+`ExecutePlan` exactly once, then the verification report is appended as a
+ground-truth `user` message (`"Device execution result (ground truth…) :"`
++ compact JSON, `{"ok": false, "error": "Execution failed: …"}` on failure)
+and `runLoop` re-narrates the parked transcript; reject/expired consume the
+plan and append NO message. `planExpired` is strict `>` on wall-clock float
+seconds vs `max_plan_age_seconds` (default 600). `app.go`: bound method
+`ResolveApproval(planID, decision)` mirroring `StreamQuery`'s guard — nil
+check, empty-planID check, single-run slot claimed under `a.mu`
+(same busy text — L1059-1060 covered: one run at a time, including **across
+a decision** of a parked run), `core.LoadSettings` while holding the slot
+(config error → cancel + synchronous release), goroutine defers the release
+and calls `a.agent.Resume`; failures are EVENTS, never bound-method errors.
+Frontend (minimal, per plan — the panel is Step 5): `Transport.resolve` in
+`frontend/src/agent.ts` (interface + `wailsTransport` delegate + mock
+reject-on-bad-decision), hand-added `ResolveApproval` to the wailsjs
+bindings (`App.js` + `App.d.ts`, mirroring the existing hand-edited
+`StreamQuery` shape; struct binding in `main.go` needs no change). Tests:
+`core/resume_test.go` (NEW, 9 `TestResume*`): invalid decision leaves the
+plan parked and emits exactly one error; not-found (unknown id) → pinned
+message + zero camera hits; wrong id clears the store, a second decision on
+the surviving parked plan reaches not-found (single-consumption); reject →
+consumed, zero writes, no message appended; expired (created 601 s back,
+strict `>`) → approved-plan path refused, zero writes; approved
+executes-once → exactly 2 read GETs + 1 SET write against the `httptest`
+fake, `ok` report, re-narration over the parked transcript (`s_text2`
+`"First "` + `"World!"` → `done`), and a second `Resume` on the same id is
+not-found. Fixture lesson pinned in the file: Go raw strings do not
+interpret `\n` — the fake `setmdattr` reply needs a real newline for the
+`^response="([^"]*)";` refusal anchor (`camera.go` L48) to match.
+Gate (2026-11-30, re-run at close, not assumed): `go vet ./...` clean;
+`go test ./...` — `core` ok 4.3 s (full suite green); `go build ./...`
+clean, `gofmt` clean on the touched files; `pytest tests/ -q` 102 passed,
+1 skipped (byte parity — Python untouched this step); frontend
+`tsc && vite build` green, `vitest run` 5/5.
+
 #### Step 5 — `ApprovalPanel` UI (EN/DE) + composer lock
 
 - `ApprovalPanel` React component (mirror of Rust's, `agent.ts` transport is

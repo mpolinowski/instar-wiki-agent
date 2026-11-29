@@ -64,8 +64,6 @@ var (
 	odEnabled    = `cmd="getodattr";` + "\n" + `enable="1";` + "\n" + `response="200";` + "\n"
 )
 
-var _ = area1Enabled // fixture parity: the actor-flow tests (later steps) use it
-
 // ---------------------------------------------------------------------------
 // Parsers (parity: test_parse_group_* / test_parse_flat_*)
 // ---------------------------------------------------------------------------

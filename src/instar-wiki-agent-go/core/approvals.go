@@ -26,6 +26,14 @@ type PendingPlan struct {
 	Changes     []Change
 	ChangesJSON json.RawMessage // the exact "plan": {"changes": ...} bytes
 	CreatedAt   float64         // parity: time.time()
+
+	// Step 4 — the parked conversation, so resume_query can CONTINUE it
+	// without re-running the evaluator: the full transcript exactly as the
+	// model saw it at the terminal turn (system prompt included — it stays
+	// the first message, never regenerated), and the pair that decided it
+	// (the resume search endpoint is derived from this, not the evaluator).
+	Messages []Message
+	Pair     string
 }
 
 var (
@@ -51,9 +59,10 @@ func PeekPlan(planID string) (PendingPlan, bool) {
 	return p, ok
 }
 
-// TakePlan removes and returns the parked plan — exactly one approval may
-// consume it (Step 4: approved → ExecutePlan → forget; anything else →
-// ForgetPlan and a rejection back to the agent).
+// TakePlan removes and returns the parked plan — exactly one decision may
+// consume it (Step 4: the Resume gate takes FIRST; approve → ExecutePlan,
+// reject/expire → the plan is already gone; the agent re-narrates either
+// way. No path puts a consumed plan back).
 func TakePlan(planID string) (PendingPlan, bool) {
 	plansMu.Lock()
 	defer plansMu.Unlock()
@@ -64,13 +73,25 @@ func TakePlan(planID string) (PendingPlan, bool) {
 	return p, ok
 }
 
-// ForgetPlan drops a parked plan — every non-approved path must clear the
-// slot (parity: approval_node sets state["pending_plan"] = None on every
-// branch that does not execute).
+// ForgetPlan drops a parked plan by id — the per-slot clear (parity:
+// approval_node sets state["pending_plan"] = None on every branch that does
+// not execute; a plan taken by TakePlan is already gone, so this covers the
+// "clear without deciding" paths).
 func ForgetPlan(planID string) {
 	plansMu.Lock()
 	defer plansMu.Unlock()
 	delete(plans, planID)
+}
+
+// ClearPlans empties the whole store. The Go/Rust choice for a decision
+// against an id nothing is parked under: a resolved id must not strand
+// other stale entries, so the miss clears EVERYTHING (Python's single-slot
+// state gets exactly this from approval_node's pending_plan=None branches;
+// Go's map would not unless we do it explicitly).
+func ClearPlans() {
+	plansMu.Lock()
+	defer plansMu.Unlock()
+	plans = map[string]PendingPlan{}
 }
 
 // changesJSON renders []Change exactly the way Python plans serialize:

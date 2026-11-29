@@ -352,7 +352,7 @@ func isAllDigits(s string) bool {
 func (a *Agent) RunStream(ctx context.Context, query string, emit func(AgentEvent)) error {
 	emit(StatusEvent(StatusThinking))
 
-	language, wikiBase, wikiAPI, err := a.runEvaluator(ctx, query)
+	language, _, _, err := a.runEvaluator(ctx, query) // endpoints: runLoop re-derives them from the pair (same binding)
 	if err != nil {
 		// pair is unknowable here — the evaluator that resolves it just
 		// failed — so this error event carries no pair (deliberate; the
@@ -366,22 +366,38 @@ func (a *Agent) RunStream(ctx context.Context, query string, emit func(AgentEven
 	if language == LanguageGerman {
 		pair = "DE"
 	}
-	prompt := a.SystemPrompt(language)
-	search := NewSearchTool(wikiAPI, wikiBase) // per-run, from the decision (§4.4)
-	// Tool order must match Python's _tools_for (for the tools this build
-	// implements): search, scrape, investigate_device, propose_device_changes.
+	a.runLoop(ctx, pair, []Message{SystemMessage(a.SystemPrompt(language)), UserMessage(query)}, emit)
+	return nil
+}
+
+// runLoop is the shared ReAct loop over a SEEDED transcript (Step 4:
+// RunStream seeds [system, user query] after the evaluator; Resume seeds the
+// parked transcript — system prompt and all prior turns included — the
+// model never re-decides the language mid-conversation). Pair resolves the
+// wiki endpoints (parity: evaluator_node binds them once per language);
+// the tool ORDER must match Python's _tools_for for the tools this build
+// implements: search, scrape, investigate_device, propose_device_changes.
+//
+// The loop is parity with route_after_agent: tool_calls on the last
+// AIMessage ⇒ tool step; otherwise END, where a pending plan takes the
+// approval edge (park + "approval" terminal event) and a clean stop yields
+// "done" with the FULL answer of THIS call — a resume therefore reports
+// only its own continuation text (parity: resume_query starts a fresh
+// `full`). No iteration cap; Python has none either.
+func (a *Agent) runLoop(ctx context.Context, pair string, seed []Message, emit func(AgentEvent)) {
+	wiki := a.EN
+	if pair == "DE" {
+		wiki = a.DE
+	}
+	search := NewSearchTool(wiki.API, wiki.Base)
 	tools := []map[string]any{
 		search.Schema(),
 		a.Scrape.Schema(),
 		InvestigateSchema(),
 		ProposeSchema(),
 	}
-	messages := []Message{SystemMessage(prompt), UserMessage(query)}
+	messages := append([]Message(nil), seed...)
 
-	// The ReAct loop — parity with route_after_agent: tool_calls on the
-	// last AIMessage ⇒ back to the tool step; otherwise END (where Python
-	// also checks the pending plan → approval edge). Python has no
-	// iteration cap; neither do we.
 	full := ""
 	activePlan := (*PendingPlan)(nil) // tool_node: plan carries across turns, last valid wins
 	for {
@@ -397,20 +413,20 @@ func (a *Agent) RunStream(ctx context.Context, query string, emit func(AgentEven
 			}
 		})
 		if streamErr != nil {
-			// Pair IS known at this point (the evaluator succeeded, the model
-			// stream failed) — surface it so the UI can pair-suffix the error.
+			// Pair IS known at this point — surface it so the UI can
+			// pair-suffix the error.
 			emit(AgentEvent{Kind: EventError, Text: streamErr.Error(), Pair: pair})
-			return nil
+			return
 		}
 
+		messages = append(messages, turn)
 		if !turn.WantsTools() {
-			break // route_after_agent → END
+			break // route_after_agent → END (the final turn is IN the transcript)
 		}
 
 		// tool_node: ONE ToolMessage per call, echoing the tool_call_id
 		// (and name) so the model can link results to calls. Tool errors
 		// are fed back as text; the loop keeps going.
-		messages = append(messages, turn)
 		for _, call := range turn.ToolCalls {
 			// tool_node: the ToolMessage is the model's view (Python folds
 			// the plan into graph state separately — invisible to the model
@@ -424,29 +440,33 @@ func (a *Agent) RunStream(ctx context.Context, query string, emit func(AgentEven
 	}
 
 	// route_after_agent: no tool_calls AND a pending plan ⇒ approval, not
-	// END. Ported here: the model stopped calling tools while a validated
-	// proposal from this turn is parked — emit the "approval" terminal
-	// event (the UI pause) instead of "done". Python takes exactly this
-	// edge; the interrupt payload the Go wire carries is the pre-wired
-	// AgentEvent approval shape (PlanID / Changes / ExpiresInSeconds / Pair).
+	// END. Park it (with the FINAL transcript — the resume continues from
+	// here, system prompt included) and emit the "approval" terminal event
+	// (the UI pause) instead of "done".
 	if activePlan != nil {
+		activePlan.Messages = messages
+		activePlan.Pair = pair
 		ParkPlan(*activePlan)
-		expires := DefaultMaxPlanAgeSeconds // parity: settings.max_plan_age_seconds
-		if a.Settings != nil && a.Settings.MaxPlanAgeSeconds > 0 {
-			expires = a.Settings.MaxPlanAgeSeconds
-		}
 		emit(AgentEvent{
 			Kind:             EventApproval,
 			PlanID:           activePlan.PlanID,
 			Changes:          activePlan.ChangesJSON,
-			ExpiresInSeconds: expires,
+			ExpiresInSeconds: a.planExpiresIn(),
 			Pair:             pair, // Pair last — events_test.go pins the field order
 		})
-		return nil
+		return
 	}
 
 	emit(AgentEvent{Kind: EventDone, Text: full, Pair: pair})
-	return nil
+}
+
+// planExpiresIn — the approval payload's validity window and the resume
+// expiry budget, one source (parity: settings.max_plan_age_seconds).
+func (a *Agent) planExpiresIn() int {
+	if a.Settings != nil && a.Settings.MaxPlanAgeSeconds > 0 {
+		return a.Settings.MaxPlanAgeSeconds
+	}
+	return DefaultMaxPlanAgeSeconds
 }
 
 // streamTurn is ONE streamed model call (parity with agent_node's

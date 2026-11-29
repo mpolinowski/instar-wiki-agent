@@ -1090,30 +1090,128 @@ next session resumes from a file, not from memory.*
   exactly once. Step 4 is the door: `ResolveApproval` becomes the ONLY
   entry to `ExecutePlan` — the server-side gates live there.
 
-### Steps 4–7 — remaining scope (verified inventory, 2026-11-16, updated 2026-11-21)
+### Step 4 — `resolveApproval` Wails method + server-side gates ✅ DONE 2026-11-30
 
-*Not step entries — Steps 4–7 of the plan are **not done** (Step 3 closed
-green on 2026-11-21, Step 2 on 2026-11-20, see the entries above). This
-block is the state of the code read, not remembered, so the next session
-resumes from a file: what exists, what is missing, where.*
+- **Delivered**
+  - `core/resume.go` (NEW, 129 lines): `Resume(ctx, planID, decision, emit)`
+    — the **only** engine path into `ExecutePlan`; the LLM's tool surface
+    still cannot reach the write path. Order of operations mirrors the
+    Python actor cluster: **cue first, then consume** — approve →
+    `status executing`, reject → `status rejecting`, THEN `TakePlan` (so a
+    not-found plan still shows the cue it was handed). Branches:
+    **(1)** bad decision → exactly one `error` event
+    `"decision must be 'approve' or 'reject'"`, parked plan untouched
+    (store left for a retry); **(2)** not-found → single `error` with
+    `planNotFoundMessage` (`"No plan with id '%s' is awaiting approval (it
+    may already have been decided or expired)."`), and per the documented
+    Go/Rust divergence the WHOLE store is cleared — Python's
+    `approval_node` rejects and routes back into re-narration, we surface
+    the structured failure and stop; **(3)** approve + unexpired →
+    `ExecutePlan` exactly once, its report (or
+    `{"ok": false, "error": "Execution failed: " + <err>}` on a hard
+    failure) appended to the parked transcript as a ground-truth user
+    message (`"Device execution result (ground truth…) :"` + compact JSON,
+    `dumpsCompact`) and `runLoop` re-narrated over it; **(4)** reject or
+    expired → plan consumed, NO message appended, NO camera I/O.
+    `planExpired` = strict `>` on wall-clock float seconds vs
+    `MaxPlanAgeSeconds` (default 600) — parity with Python's
+    `time.time() - created_at > max_plan_age` including the boundary
+    (a plan exactly 600 s old still executes).
+  - `core/agent.go`: `runLoop` gained the resume entry point — resume
+    re-enters the same loop over the parked `Messages` with no
+    re-evaluation (parity: `resume_query` continuing the LangGraph
+    checkpoint); the per-turn status emit lives in `RunStream` only, so a
+    resume over `s_text2` yields exactly `cue → Token "First " → Token
+    "World!" → Done "First World!"` (pinned).
+  - `app.go`: bound method `ResolveApproval(planID, decision string)` —
+    mirrors `StreamQuery`'s guard 1:1 (nil-ctx check, empty-planID →
+    synchronous error, single-run slot claimed under `a.mu` with the SAME
+    busy text — the plan's L1059-1060 requirement "guard must cover a
+    parked run AND its resume" is satisfied by sharing the slot),
+    `core.LoadSettings` while holding the slot (config error → cancel +
+    synchronous claim release, same pattern as `StreamQuery`), then a
+    goroutine defers the release and runs `a.agent.Resume` — failures are
+    EVENTS on the wire, never bound-method errors (`void` promise). No
+    `main.go` change: struct binding auto-exposes it.
+  - Tests: `core/resume_test.go` (NEW, 9 `TestResume*`) against the
+    `scriptedLLM` + `mdattrDevice` httptest fake (branches on the
+    `cmd` query arg), distinct 12-hex parked ids per test,
+    `t.Cleanup(ClearPlans)`: invalid decision leaves the plan parked and
+    emits exactly one error; not-found → pinned message + **zero** camera
+    requests; wrong-id clears the store and the surviving plan's first
+    decision hits not-found (single-consumption pinned); reject → consumed,
+    zero writes, no message appended; approved-but-expired (created 601 s
+    back) → refused, zero writes; approved executes-once → exactly
+    2 read GETs + 1 SET write, `ok` verification report, re-narration
+    over the parked transcript, and a second `Resume` on the same id is
+    not-found; failed write (`response="301"`) → ok:false report,
+    re-narrated.
+  - Frontend (minimal per plan — the panel is Step 5):
+    `frontend/src/agent.ts` `Transport.resolve(planID, decision):
+    Promise<void>` in the interface + `wailsTransport` (delegates to the
+    bound method) + `makeMockTransport` (rejects bad decision with the
+    pinned message, resolves otherwise); `ResolveApproval` hand-added to
+    wailsjs `App.js` + `App.d.ts` in the same shape as the existing
+    hand-edited `StreamQuery` binding. `App.test.tsx`'s `vi.mock` fake is
+    a loose object — no interface-conformance break.
+- **Issues / gotchas**
+  - **Go raw strings don't interpret `\n`.** The fake `setmdattr` reply
+    initially wrote `response="200"` joined into one line in a raw string;
+    the anchored refusal regex `(?m)^response="([^"]*)";` (core/camera.go:48)
+    never matched, so the write SUCCEEDED where the test expected a
+    refusal. Fixed with a real newline; lesson + the failure mode are
+    pinned in a comment on the fixture. Raw strings are the default for
+    multi-line fixtures here — remember this for Step 6's invariant suite.
+  - `Resume` signature: no return value. Every failure is an event, which
+    forces the tests to assert on the event sequence instead of an error
+    object — matches the wire contract and keeps `ResolveApproval` a
+    plain `void` promise.
+  - `wailsjs` is normally `wails`-generated; the `ResolveApproval` binding
+    is hand-added (precedent: `StreamQuery` was hand-edited in Step 2).
+    If the generated file regenerates, `wails build` will re-add it — no
+    action needed, but don't be surprised by it in a future diff.
+- **Time** — one context window: core + 9 tests + app.go guard + frontend
+  seams + the two raw-string fixture iterations + five gates + this close —
+  active time ≈2 h combined (resume path, event-ordering tests, gate,
+  docs); no reliable per-session clock kept.
+- **Difficulty read:** mechanical once Step 1's `ExecutePlan` and Step 3's
+  parking store existed — the hard part was DECIDING the divergence
+  (whole-store clear on not-found vs Python's reject-and-route) and the
+  pinning (cue-before-consume, exactly-one-write arithmetic
+  2 reads + 1 write, boundary 601 > 600). The app.go guard was a copy of
+  `StreamQuery`'s pattern, not a design. Step 5 is where the wire
+  contract gets exercised from a real UI; Step 6's invariant suite will
+  re-prove the zero-writes arithmetic end-to-end through the full engine.
 
-**Present in the tree — built by Step 1, wired to nothing**
+### Steps 5–7 — remaining scope (verified inventory, 2026-11-16, updated 2026-11-30)
 
-- Command & device layer, unit-tested and unreachable from the running app:
-  `ValidateChanges`, `FormatChangeLines`, `NewPlanID`, `CommandReference()`
-  (core/commands.go:869), `ParseFlat` / `ParseGroup`, `DeviceRequest`,
-  `BuildWrite`, and the write path itself — `ExecutePlan`
-  (core/camera.go:284). Correction to Step 1's "deliberate dead code" line:
-  its *primitives* are tested; `ExecutePlan` itself has no direct test yet —
-  the first coverage arrives with Step 6's invariant suite.
+*Not step entries — Steps 5–7 of the plan are **not done** (Step 4 closed
+green on 2026-11-30, Step 3 on 2026-11-21, Step 2 on 2026-11-20, see the
+entries above). This block is the state of the code read, not remembered, so
+the next session resumes from a file: what exists, what is missing, where.*
+
+**Present in the tree (state as of Step 4 close)**
+
+- Command & device layer, all reachable from the bound API (Step 4 wired
+  the last link): `ValidateChanges`, `FormatChangeLines`, `NewPlanID`,
+  `CommandReference()` (core/commands.go:869), `ParseFlat` / `ParseGroup`,
+  `DeviceRequest`, `BuildWrite`, and the write path itself — `ExecutePlan`
+  (core/camera.go:284), now reached via `Resume` (core/resume.go) — the
+  ONLY entry point; the LLM tool surface still cannot call it. Correction to Step 1's "deliberate dead code" line
+  (updated Step 4): its *primitives* were tested first; `ExecutePlan`
+  itself now has direct coverage — `core/resume_test.go` drives it through
+  `Resume` (approved-executes-once pins the exact 2 reads + 1 write
+  arithmetic, the failed-write path pins `response="301"` → ok:false);
+  Step 6's invariant suite still owns the end-to-end proof through the
+  full engine.
 - `NoCameraMessage` guard (core/camera.go:144): present, never triggered.
 - `CameraSystemRules` (core/config.go:76): present verbatim, never appended
   to any prompt.
 - Wire contract for the gate: `EventApproval` (core/events.go:15) is now
-  EMITTED by the `RunStream` terminal fork (Step 3); the approval field
-  block (core/events.go:41–44), the `ApprovalEvent` constructor
-  (core/events.go:73) and `StatusExecuting` / `StatusRejecting`
-  (core/events.go:25–26) stay declared until Steps 4–5 wire them.
+  EMITTED by the `RunStream` terminal fork (Step 3); `StatusExecuting` /
+  `StatusRejecting` (core/events.go:25–26) are EMITTED by `Resume` (Step 4)
+  as the resume cues; the `approval` event's `plan_id` / `changes` /
+  `expires_in_seconds` fields are what `ApprovalPanel` reads in Step 5.
 - The engine's terminal fold already *handles* approval: `collect()`
   (core/agent.go:254) ends the run on `EventApproval` and returns
   `ApprovalPending` (core/agent.go:276–279, :296–298). When the tools land,
@@ -1135,10 +1233,14 @@ resumes from a file: what exists, what is missing, where.*
   invalid-JSON mapper in `core/approvals.go`, 5 new byte-pinned tests in
   `core/propose_test.go`, parity harness green on `propose_schema`, five
   green gates including the camera-less boot calling the new tool.
-- **Step 4 — `ResolveApproval` + server-side gates: absent.** app.go binds
-  `startup` (:55), `shutdown` (:62), `StopQuery` (:77), `StreamQuery` (:95),
-  `OpenURL` (:139) — that is the whole list. No resume path; the single-run
-  guard knows nothing about parked runs.
+- **Step 4 — `ResolveApproval` + server-side gates: DONE 2026-11-30 ✅.**
+  See the step entry above: `Resume` (core/resume.go) as the ONLY path into
+  `ExecutePlan`, the `runLoop` resume entry in core/agent.go, the
+  `ResolveApproval` bound method in app.go sharing `StreamQuery`'s
+  single-run slot (parked runs AND their resumes covered), 9 new
+  `TestResume*` tests pinning cue-before-consume order, the 2-reads
+  +1-write execute-once arithmetic, zero-write invariants and
+  single-consumption semantics, five green gates.
 - **Step 5 — `ApprovalPanel` + composer lock: groundwork only.** `App.tsx`
   L148–153 is a stopgap — on `approval` it sets the `approval_ready` cue and
   leaves the turn resting. No `ApprovalPanel` component, no
@@ -1146,17 +1248,19 @@ resumes from a file: what exists, what is missing, where.*
   (panel, formatter, strings, wire types, lock) the strings and wire types
   already exist; the panel, formatter and lock are what's left.
 - **Step 6 — invariant suite (httptest camera + scripted LLM): absent.**
-  Camera test files now exist (`investigate_test.go`, `propose_test.go`)
-  with an httptest hit-counter fixture proving propose makes ZERO requests;
-  but the zero-writes-before / single-write-after invariants still have
-  nothing to exercise — `ExecutePlan` remains the only path without a
-  direct test, which Step 6 owns.
+  Camera test files now exist (`investigate_test.go`, `propose_test.go`,
+  `resume_test.go`) with httptest fixtures proving propose and
+  reject/not-found/expired make ZERO write requests, and the
+  approved path makes the exact 2-read + 1-write arithmetic; Step 6's
+  suite still needs to prove these invariants end-to-end through the full
+  engine (full LLM loop → park → resume → single merged write) rather
+  than at the actor-cluster level Step 4 pins.
 - **Step 7 — Close + live check: deferred by design.** No camera is
   reachable from this box, so per the plan's own fallback
   (`go_migration.md` L1027–L1029) the Step-6 httptest suite is the exit
   criterion and the live check stands as a recorded deferral. The Phase 8
   lines of the §9 checklist stay deliberately unticked.
 
-**Where to resume:** Step 4 (`ResolveApproval`) is the first missing piece,
-and everything it depends on — the parking store, `ExecutePlan`, the
-terminal fork, the wire contract — is already in the tree and tested.
+**Where to resume:** Step 5 (`ApprovalPanel` + composer lock) is the first
+missing piece — the `ResolveApproval` bound method it drives is already in
+the tree and tested (Step 4).

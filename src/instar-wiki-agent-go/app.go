@@ -12,7 +12,8 @@ import (
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-// App is the Wails shell: it binds StreamQuery, StopQuery and OpenURL and
+// App is the Wails shell: it binds StreamQuery, ResolveApproval, StopQuery
+// and OpenURL and
 // pushes core.AgentEvent objects to the frontend over the frozen event name.
 // Design rule 1: all agent logic lives in core/ — this file stays a thin,
 // ~150-line surface.
@@ -161,6 +162,73 @@ func (a *App) StreamQuery(query string) error {
 		if err := a.agent.RunStream(runCtx, query, emit); err != nil {
 			emit(core.ErrorEvent(err.Error()))
 		}
+	}()
+	return nil
+}
+
+// ResolveApproval is the step-4 IPC entry point for the decision the UI
+// renders from an "approval" event: approve/reject the parked plan by id
+// and receive the continuation (events flow over core.EventName, exactly
+// as for StreamQuery).
+//
+// Same single-run guard as StreamQuery — go_migration.md L1059-1060: "one
+// run at a time, including ACROSS a decision": a parked run and its resume
+// share the one slot, so nothing can double-execute a parked plan. The
+// guard is claim-then-launch: the decision (approve/reject) is the ONLY
+// validation the shell does here; the gate for a bad decision string, the
+// cue, the execution and the continuation all live in core.Resume, whose
+// failures are EVENTS, never return values.
+func (a *App) ResolveApproval(planID, decision string) error {
+	if a.ctx == nil {
+		return errors.New("app not started yet")
+	}
+	if planID == "" {
+		return errors.New("plan id must not be empty")
+	}
+
+	a.mu.Lock()
+	if a.runCtx != nil {
+		a.mu.Unlock()
+		return errors.New("a query is already running; please wait for it to finish")
+	}
+	runCtx, cancel := context.WithCancel(a.ctx)
+	a.runCtx = runCtx
+	a.cancel = cancel
+	a.mu.Unlock()
+
+	// Fresh settings for the run (same rule as StreamQuery, spec §Step 2):
+	// the LLM endpoint + the camera the approved plan would be executed
+	// against. A broken .env fails BEFORE any event is emitted; claimer
+	// releases, goroutine not yet started — synchronous release is safe.
+	s, cfgErr := core.LoadSettings()
+	if cfgErr != nil {
+		var ce *core.ConfigError
+		if errors.As(cfgErr, &ce) {
+			cfgErr = errors.New(ce.Message)
+		}
+		cancel()
+		a.mu.Lock()
+		if a.runCtx == runCtx {
+			a.runCtx, a.cancel = nil, nil
+		}
+		a.mu.Unlock()
+		return cfgErr
+	}
+	a.applySettings(s)
+
+	emit := func(ev core.AgentEvent) {
+		wailsruntime.EventsEmit(a.ctx, core.EventName, ev)
+	}
+	go func() {
+		defer func() {
+			cancel()
+			a.mu.Lock()
+			if a.runCtx == runCtx {
+				a.runCtx, a.cancel = nil, nil
+			}
+			a.mu.Unlock()
+		}()
+		a.agent.Resume(runCtx, planID, decision, emit) // failures are events, never a returned error
 	}()
 	return nil
 }

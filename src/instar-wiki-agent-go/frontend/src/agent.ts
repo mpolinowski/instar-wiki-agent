@@ -10,7 +10,7 @@
 //     tests — plays back a scripted event sequence, zero Go required.
 
 import {EventsOn} from "../wailsjs/runtime/runtime";
-import {OpenURL, StreamQuery} from "../wailsjs/go/main/App";
+import {OpenURL, ResolveApproval, StreamQuery} from "../wailsjs/go/main/App";
 
 /** The frozen wire event (Go core.AgentEvent — 1:1).
  *  pair: server-resolved wiki language pair ("EN"/"DE"), present on the
@@ -36,8 +36,16 @@ export function isTerminal(e: AgentEvent): boolean {
 export interface Transport {
     /** Subscribe to engine events. Returns an unsubscribe function. */
     subscribe(cb: EventCallback): () => void;
-    /** Start one turn; resolves when the run has been kicked off. */
+    /** Start one turn; rejects with the shell's error, resolves once kicked off. */
     send(query: string): Promise<void>;
+    /**
+     * Decide on a parked approval (step 4; the ApprovalPanel UI is step 5).
+     * The CONTINUATION arrives as events over the same channel — done, error
+     * (a rejected/expired plan re-narrates; a not-found id terminates with
+     * the pinned Go message). Rejects with the shell's guard error (run
+     * still in flight, bad arguments); the engine's own failures are events.
+     */
+    resolve(planID: string, decision: "approve" | "reject"): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------
@@ -50,6 +58,9 @@ export const wailsTransport: Transport = {
     },
     send(query) {
         return StreamQuery(query);
+    },
+    resolve(planID, decision) {
+        return ResolveApproval(planID, decision);
     },
 };
 
@@ -79,6 +90,16 @@ export function makeMockTransport(script: readonly ScriptedStep[] = defaultScrip
             for (const [delay, event] of script) {
                 at += delay;
                 timers.push(setTimeout((ev: AgentEvent) => listener?.(ev), at, event));
+            }
+            return Promise.resolve();
+        },
+        // Dev loop has no engine: a decision cannot park or resume anything.
+        // Resolve after the scripted turn completes so UI state (busy slot)
+        // settles the same way as in production; the "decision" itself is
+        // not exercised until the step-5 panel wires it.
+        resolve(_planID, decision) {
+            if (decision !== "approve" && decision !== "reject") {
+                return Promise.reject(new Error("decision must be 'approve' or 'reject'"));
             }
             return Promise.resolve();
         },
