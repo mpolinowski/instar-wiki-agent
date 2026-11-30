@@ -15,6 +15,8 @@ reference, A/B, and as the track that shipped the camera & codebase layers
 first — and the Go track was chosen after it (`LangGraph-to-Rust-or-Go.md`,
 `go_migration.md`).
 
+![INSTAR Wiki Agent Infrastructure Flow Chart](./instar_wiki_agent_architecture.png)
+
 ## The app (Go/Wails)
 
 ### Getting started
