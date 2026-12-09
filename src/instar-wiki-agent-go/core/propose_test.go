@@ -107,13 +107,13 @@ func TestProposeReturnsAwaitingApprovalAndAStorablePlan(t *testing.T) {
 		t.Fatalf("plan id must be 12 lowercase hex digits, got %q", plan.PlanID)
 	}
 	var data struct {
-		OK      bool    `json:"ok"`
-		Status  string  `json:"status"`
-		Message string  `json:"message"`
+		OK      bool   `json:"ok"`
+		Status  string `json:"status"`
+		Message string `json:"message"`
 		Plan    struct {
-			PlanID    string         `json:"plan_id"`
+			PlanID    string           `json:"plan_id"`
 			Changes   []map[string]any `json:"changes"`
-			CreatedAt float64        `json:"created_at"`
+			CreatedAt float64          `json:"created_at"`
 		} `json:"plan"`
 	}
 	if err := json.Unmarshal([]byte(out), &data); err != nil {

@@ -198,8 +198,9 @@ const investigateSchemaDesc = "Read the current value of one camera setting (rea
 
 // fullSystemPrompt — the EXACT per-language system prompt (parity:
 // agent.py::_system_prompt, Phase 8 step 2):
-//   BASE + " Always answer in {language}.\n" + CAMERA_SYSTEM_RULES + "\n"
-//   + command ids reference.
+//
+//	BASE + " Always answer in {language}.\n" + CAMERA_SYSTEM_RULES + "\n"
+//	+ command ids reference.
 func fullSystemPrompt(lang string) string {
 	return BaseSystemPrompt + " Always answer in " + lang + ".\n" + CameraSystemRules + "\n" + CommandReference()
 }

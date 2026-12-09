@@ -160,8 +160,8 @@ func (a *Agent) investigateDevice(args map[string]any) string {
 //  2. bad changes_json → {"ok": false, "error": "changes_json is not valid JSON: <CPython text>"}
 //  3. validation     → {"ok": false, "error": <validate_changes message, verbatim>}
 //  4. success        → {"ok": true, "status": "awaiting_user_approval",
-//                       "plan": {"plan_id", "changes", "created_at"},
-//                       "message": "No device changes have been made. ..."}
+//     "plan": {"plan_id", "changes", "created_at"},
+//     "message": "No device changes have been made. ..."}
 //
 // ensure_ascii=True on the failure branches, False on success — exactly as
 // in the Python json.dumps calls. The second return is the validated plan;
