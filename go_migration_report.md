@@ -1326,11 +1326,60 @@ next session resumes from a file, not from memory.*
   piece of Phase 8: record the camera-check deferral and tick the §9
   Phase 8 lines.
 
-### Steps 6–7 — remaining scope (verified inventory, 2026-11-16, updated 2026-12-10)
+### Step 7 — Close: live check deferred + §9 ticks ✅ DONE 2026-12-10
 
-*Not step entries — Step 6 closed green on 2026-12-10; Step 7 (close: live
-check deferred by design + §9 ticks + report) is the remaining Phase 8
-piece (Steps 2–5 closed earlier, see the entries above). This block is the
+- **Delivered**
+  - **Live camera check recorded as DEFERRED, with evidence** — not assumed.
+    `.env` sets `INSTAR_DEVICE_URL` (192.168.2.224), but probes from this box
+    failed three times across two sessions: HTTP 000 after a ~3 s timeout,
+    then curl exit 6 (host unreachable), then the close re-probe gave curl
+    exit 7 (connection refused). The camera is not on this network segment.
+    Per the plan's own fallback clause (`go_migration.md` Step 7: "If no
+    camera is reachable from this box, the Step-6 httptest suite is the exit
+    criterion"), the Step-6 `httptest` invariant suite (5 `TestInvariant*`
+    proofs, green) is the exit criterion. The live check needs no code change
+    to re-run — just a box that can reach the camera.
+  - **§9 checklist ticks** — the three unambiguously-Phase-8 lines are ticked
+    with inline evidence notes: camera writes only via the approval flow;
+    reject/wrong-`plan_id`/expired never write; `ApprovalPanel` shows the
+    plan + localised strings + composer lock. Two compound lines deliberately
+    left unticked, reasoning recorded in the plan's Step-7 Gate paragraph:
+    the byte-exact-system-prompt line (its codebase tool-set-leak clause is
+    Phase 9 — the byte-exact prompt clause itself is already proven by
+    `core/parity_test.go` check #1 and check #5) and the Go-core-tests line
+    (its two-stage codebase turn test is Phase 9). Both get ticked when those
+    clauses land.
+  - Phase 8 header in `go_migration.md` marked ✅ with the deferral note.
+  - Gate re-run at close (not assumed): `go vet ./...` clean;
+    `go test -count=1 ./...` core ok (7.55 s); `uv run pytest tests/ -q`
+    102 passed, 1 skipped (Python untouched this step); `gofmt -l` clean on
+    the project tree. Frontend + Wails build untouched since Step 6's green
+    gate (`f1cb17a`) — zero frontend files changed, so no rebuild was needed.
+- **Issues / gotchas**
+  - The compound checklist lines were the only judgement call: the
+    system-prompt line and the Go-core-tests line each contain a Phase-9
+    clause, so ticking them wholesale would have claimed unproven work, and
+    leaving them silently unticked would understate Phase 8. Resolution: tick
+    only fully-evidenced lines, annotate the ticks inline, and record the
+    compound-line reasoning in the plan's Gate paragraph.
+  - curl exit 6 (host unreachable) vs exit 7 (connection refused) across
+    probes — both mean "camera not on this network segment"; either is
+    sufficient evidence for the deferral, both are recorded.
+- **Time** — one context window; close-only step (docs + checklist + gate
+  re-run), lighter than Step 6's suite authoring. No reliable per-session
+  clock kept.
+- **Difficulty read:** easiest close of the phase — everything was built and
+  pinned by Steps 1–6; the work was recording honestly (evidenced deferral,
+  compound-line judgement) and committing. **Phase 8 complete.** Phase 9
+  (codebase RAG tools, `go_migration.md` L1191+) is next: Step 1 is
+  `core/codebase.go` (load the `db/object_detection/code_index.json`
+  artifact read-only, embed the query via Ollama, hand-rolled cosine rank,
+  enclosing-span context) — no SQLite/HNSW/Chroma on the Go side.
+
+### Steps 6–7 — remaining scope (verified inventory, 2026-11-16, updated 2026-12-10 — Phase 8 COMPLETE)
+
+*Not step entries — Step 6 and Step 7 both closed green on 2026-12-10
+(Steps 2–5 closed earlier, see the entries above). This block is the
 state of the code read, not remembered, so the next session resumes from a
 file: what exists, what is missing, where.*
 
@@ -1398,18 +1447,24 @@ file: what exists, what is missing, where.*
   before decision, one merged full-field write after approve with the
   wire-order query byte-pinned, read-back verified, reject/wrong-id
   zero-writes, flat odattr flow, camera-unset guards), five green gates.
-- **Step 7 — Close + live check: deferred by design.** No camera is
-  reachable from this box — now EVIDENCED, not assumed: `.env` sets a
-  camera URL (192.168.2.224) but a live probe returns HTTP 000 (timeout,
-  2026-12-10) — so per the plan's own fallback (`go_migration.md`
-  L1182–L1184, "If no camera is reachable…") the Step-6 httptest suite is
-  the exit criterion and the live check stands as a recorded deferral.
-  Remaining for Step 7: record the deferral in the report, tick the Phase
-  8 lines of the §9 checklist (decide whether the system-prompt line
-  L1381–L1384 is fully Phase 8 or partly Phase 9), commit.
+- **Step 7 — Close + live check: DONE 2026-12-10 ✅.** Live check recorded
+  as deferred by design — no camera is reachable from this box, EVIDENCED not
+  assumed: `.env` sets a camera URL (192.168.2.224) but probes returned HTTP
+  000 (timeout) / curl exit 6 (host unreachable) / curl exit 7 (connection
+  refused) — so per the plan's own fallback (`go_migration.md` Step 7,
+  "If no camera is reachable…") the Step-6 httptest suite is the exit
+  criterion. §9 Phase 8 lines ticked (three fully-evidenced lines; two
+  compound lines with Phase-9 clauses left unticked on purpose — reasoning
+  in the plan's Step-7 Gate paragraph). Phase 8 header marked ✅.
 
-**Where to resume:** Step 7 — the Phase 8 close (record the camera-check
-deferral with the HTTP 000 evidence, tick the §9 Phase 8 lines, report
-entry + commit). Step 6's end-to-end engine proof is DONE (5
-`TestInvariant*` tests green); after Step 7 closes, Phase 9 (codebase RAG
-tools, `go_migration.md` L1191+) is next.
+**Where to resume:** Phase 9 Step 1 — `core/codebase.go` (codebase RAG
+tools; plan `go_migration.md` L1213+): load
+`db/object_detection/code_index.json` read-only (621 chunks, 35 files,
+1024-d vectors, `qwen3-embedding:0.6b`, precomputed `enclosing` spans),
+embed the query via the Ollama embeddings endpoint, hand-rolled cosine rank,
+enclosing-span context with a character-window fallback, 12k cap — error
+strings byte-pinned against `core/codebase.py`. No SQLite/HNSW/Chroma in
+Go; `scripts/build_code_db.py` stays Python-only, deliberately not ported.
+Phase 8 is COMPLETE (live camera check stands as a recorded deferral —
+re-run it from a network that can reach 192.168.2.224 whenever one is
+available; no code change needed).

@@ -801,7 +801,7 @@ documented deviation, everything else green)
     README this step; DE line deviation documented in
     `go_migration_report.md` Phase 7)
 
-### Phase 8 — Camera settings & approval gate
+### Phase 8 — Camera settings & approval gate (✅ 2026-12-10 — live camera check recorded deferred: camera unreachable from this box, HTTP 000 / curl exit 6–7; Step-6 httptest suite is the exit criterion per the fallback clause)
 
 > **Added 2026-11-02 to match the Rust plan:** the Python codebase gained
 > INSTAR camera REST-API control (`src/instar_wiki_agent/commands.py`,
@@ -1188,6 +1188,34 @@ step), tick the Phase 8 lines of the acceptance checklist (§9), commit.
 *Exit criteria:* live flow green (or recorded deferred) + report complete +
 checklist ticked → **Phase 8 complete, committed.**
 
+Gate (2026-12-10, re-run at close, not assumed): `go vet ./...` clean;
+`go test -count=1 ./...` — `core` ok (7.55 s, full suite green incl. the
+Step-6 invariant proofs); `uv run pytest tests/ -q` 102 passed, 1 skipped
+(byte parity — Python untouched this step); `gofmt -l` clean on the project
+tree (vendored `wails-2.17.0/` third-party debt out of scope). Frontend +
+Wails build untouched since Step 6's green gate (`f1cb17a`): zero frontend
+files changed this step, so no rebuild was needed.
+
+**Live camera check: DEFERRED, with evidence.** `.env` sets
+`INSTAR_DEVICE_URL=http://192.168.2.224/…`, but two independent probes from
+this box failed: first probe HTTP 000 after ~3 s timeout, second probe HTTP
+000 in 0.61 s with curl exit 6 (host unreachable); the close re-probe gave
+curl exit 7 (connection refused). The camera is simply not on this network
+segment. Per this step's own fallback clause ("If no camera is reachable from
+this box, the Step-6 httptest suite is the exit criterion and the live check
+is recorded as deferred with the reason"), the Step-6 `httptest` invariant
+suite is the exit criterion and Phase 8 closes on it. The live check can be
+re-run from a network that can reach the camera without any code change.
+
+§9 checklist ticks: the three unambiguously-Phase-8 lines are ticked (camera
+writes only via approval flow; reject/wrong-id/expired never write;
+ApprovalPanel). Two compound lines deliberately left unticked: the
+byte-exact-system-prompt line (its codebase tool-set-leak clause is Phase 9;
+the byte-exact prompt clause itself is already proven by
+`core/parity_test.go` check #1 and check #5) and the Go-core-tests line (its
+two-stage codebase turn test is Phase 9). Neither is skipped by oversight —
+both get their Phase-9 tick when those clauses land.
+
 ### Phase 9 — Codebase RAG tools (object-detection source search)
 
 > **Added 2026-11-02 to match the Rust plan.** Second new Python feature:
@@ -1370,14 +1398,21 @@ The Go/Wails app is "done" when, with Ollama running:
       `core/config.go`), byte-for-byte the same keys/validation/defaults as
       Python's `config.py`; the app starts camera-less when
       `INSTAR_DEVICE_URL` is unset (never a config error).
-- [ ] Camera writes only ever happen through the approval flow: the httptest
+- [x] Camera writes only ever happen through the approval flow: the httptest
       camera shows **zero** `set*` requests before an Approve and exactly
       **one** merged full-field write after; the write is read back and
-      verified.
-- [ ] Rejecting, approving a wrong `plan_id`, or letting a plan expire never
-      writes; the failure is surfaced in the final answer.
-- [ ] `ApprovalPanel` shows the plan, localised strings, and disables the
-      composer + decision buttons while a resume is in flight.
+      verified. (Step 6/7: `core/invariants_test.go` — 5 `TestInvariant*`
+      proofs, wire-order merged write byte-pinned; live camera check deferred,
+      host unreachable — HTTP 000 / curl exit 7.)
+- [x] Rejecting, approving a wrong `plan_id`, or letting a plan expire never
+      writes; the failure is surfaced in the final answer. (Step 6: reject
+      flow = 1 read 0 writes; wrong-plan-id → executing cue + terminal
+      ErrorEvent + whole-store wipe, zero LLM calls; expired plan pinned by
+      `TestResumeApproveExpiredPlanNeverWrites`.)
+- [x] `ApprovalPanel` shows the plan, localised strings, and disables the
+      composer + decision buttons while a resume is in flight. (Step 5:
+      EN/DE strings pinned; composer lock + in-flight disable covered by the
+      frontend test suite, 12/12 green.)
 - [ ] The Go system prompt is **byte-exact** with Python's `_system_prompt`
       for the active feature set (EN and DE differ only in the language line);
       the camera and codebase tool sets carry no device URL, credentials or
