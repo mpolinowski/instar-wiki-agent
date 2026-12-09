@@ -1160,6 +1160,21 @@ instead of wiremock — same invariants):
 *Exit criteria:* httptest suite green with the zero-writes-before /
 single-write-after invariants → plan ✅ + report entry + commit.
 
+Gate (2026-12-10, re-run at close, not assumed): `go vet ./...` clean;
+`go test -count=1 ./...` — `core` ok (full suite green, incl. the 5 new
+`TestInvariant*` end-to-end proofs: full mdattr approve flow, reject
+flow, wrong-plan-id wipe, flat odattr flow, camera-unset guards);
+`pytest tests/ -q` 102 passed, 1 skipped (byte parity — Python untouched
+this step); frontend `tsc && vite build` green (bundle 235.59 kB,
+unchanged — Step 6 touched zero frontend files), `vitest run` 12/12 (2
+files); `~/go/bin/wails build` green in 3.2 s. `gofmt -l` clean on the
+project tree (the untracked vendored `wails-2.17.0/` tree carries
+pre-existing third-party formatting debt — out of scope). The six SSE
+fixture bodies were generated from the Python reference and spliced
+verbatim; the wire-order merged-write RawQuery, the approval `Changes`
+bytes, and the read-back verification shapes are byte-pinned, not
+eyeballed.
+
 #### Step 7 — Close: live check (camera permitting) + report + gate
 
 Live check against the real camera (same as the Python app): investigate →

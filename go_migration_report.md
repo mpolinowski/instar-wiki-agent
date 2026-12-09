@@ -1251,13 +1251,88 @@ next session resumes from a file, not from memory.*
   suite is the next proof point: zero set* before decision, one merged
   full-field write after approve, end-to-end through the full engine.
 
-### Steps 6–7 — remaining scope (verified inventory, 2026-11-16, updated 2026-12-09)
+### Step 6 — Invariant suite (httptest camera + scripted LLM) ✅ DONE 2026-12-10
 
-*Not step entries — Steps 6–7 of the plan are **not done** (Step 5 closed
-green on 2026-12-09, Step 4 on 2026-11-30, Step 3 on 2026-11-21, Step 2 on
-2026-11-20, see the entries above). This block is the state of the code
-read, not remembered, so the next session resumes from a file: what exists,
-what is missing, where.*
+- **Delivered**
+  - `core/invariants_test.go` (NEW, 549 lines): five `TestInvariant*`
+    end-to-end proofs through the FULL engine (RunStream → park → Resume →
+    ExecutePlan) against the `scriptedLLM` double and an httptest camera
+    double — no live camera, no live provider:
+    - `TestInvariantFullMdattrApproveFlow`: the propose RunStream emits
+      exactly thinking + search×6 + token×2 + approval (10 events, no
+      done); **zero** `set*` requests hit the mock before a decision; on
+      approve, exactly ONE merged full-field write with the wire-order
+      query byte-pinned (`cmd=setmdattr&area=1&enable=1&rect=1&s=80&…&polyY=0%2C0%2C1080%2C1080&name=`);
+      read-back `verified: true` under `"mdattr/1"`; the resume sequence
+      pinned as cue → 2 tokens → done with the exact text `"Acknowledged -
+      proceeding per your decision."`; the approval event pins
+      `ExpiresInSeconds == 600`, `Pair == "EN"`, and both `Changes` byte
+      strings.
+    - `TestInvariantMdattrRejectFlowNeverWrites`: reject → 1 read, 0
+      writes, 5 LLM calls (the full re-narration loop, no camera I/O).
+    - `TestInvariantWrongPlanIdClearsStoreAndNeverCallsLLM`: parks an
+      unrelated plan first to prove the whole-store wipe at FLOW level
+      (Step 4's documented Go divergence from Python's reject-and-route);
+      an empty LLM queue proves zero calls; executing cue + terminal
+      ErrorEvent on the wire.
+    - `TestInvariantFlatOdattrApproveFlow`: the flat write is exactly
+      `cmd=setodattr&enable=1` (key omitted), verified under `"odattr"`
+      with `"key": null`.
+    - `TestInvariantCameraUnsetGuards`: with the device section unset,
+      both camera tools answer the single structured `NoCameraMessage`,
+      and `ExecutePlan` keeps its last-line-of-defence guard —
+      failure-as-data (`ok: false`, nil error) carrying `"Nothing was
+      written"`; the unconfigured camera emits ZERO requests to the mock.
+  - Six SSE fixture bodies generated from the Python reference
+    (`tests/test_camera.py` fixture shapes) and spliced verbatim — never
+    hand-typed (parity rule held).
+  - Gate evidence paragraph appended to the Step 6 section of
+    `go_migration.md` (re-run at close, not assumed): `go vet` clean;
+    `go test -count=1 ./...` core ok; `pytest tests/ -q` 102 passed, 1
+    skipped; frontend `tsc && vite build` green (bundle 235.59 kB —
+    Step 6 touched zero frontend files), vitest 12/12; `wails build`
+    green in 3.2 s; project-tree `gofmt -l` clean.
+- **Issues / gotchas**
+  - **`Params.Encode()` sorts alphabetically ≠ wire order.** Pinning the
+    merged write through the parsed query would have hidden the actual
+    request shape. Added a `RawQuery` field to `fakeCall` recording
+    `r.URL.RawQuery`; the byte-pinned string is the wire order, not a
+    sorted re-render.
+  - **Deliberately did NOT re-pin what's already pinned elsewhere**: the
+    expired-plan flow (already flow-pinned by
+    `TestResumeApproveExpiredPlanNeverWrites` in resume_test.go) and the
+    empty-200-body / bad-CGI-path guards (already in settings_test.go).
+    The invariants suite owns the end-to-end engine proof only —
+    duplicating those pins would be coverage theatre.
+  - Go's wrong-plan behaviour diverges from Python BY DESIGN (whole-store
+    clear vs Python's reject-and-route-into-re-narration); the suite pins
+    Go's actual behaviour, per Step 4's documented divergence.
+  - The vendored `wails-2.17.0/` tree is untracked and carries
+    third-party gofmt debt — out of scope; project-tree `gofmt -l` is
+    clean.
+  - Camera deferral is now EVIDENCED, not assumed: `.env` does set a
+    camera URL (192.168.2.224), but a live curl probe from this box
+    returns HTTP 000 (timeout) — configured but unreachable. That probe
+    is the evidence for Step 7's recorded deferral.
+- **Time** — one context window; no reliable per-session clock kept. Same
+  order as Step 4/5 (≈2 h active combined: fixture generation, suite
+  authoring, gate, close docs).
+- **Difficulty read:** the suite is the payoff of Steps 1–5 — every
+  primitive was already built and unit-pinned, so it was mostly assembly.
+  The real work was (a) deciding what NOT to re-prove (expired /
+  empty-200 / bad-CGI already have dedicated pins), (b) pinning wire
+  order rather than sorted params, and (c) asserting the camera-unset
+  failure-as-data behaviour as data, not error. Step 7 is now the last
+  piece of Phase 8: record the camera-check deferral and tick the §9
+  Phase 8 lines.
+
+### Steps 6–7 — remaining scope (verified inventory, 2026-11-16, updated 2026-12-10)
+
+*Not step entries — Step 6 closed green on 2026-12-10; Step 7 (close: live
+check deferred by design + §9 ticks + report) is the remaining Phase 8
+piece (Steps 2–5 closed earlier, see the entries above). This block is the
+state of the code read, not remembered, so the next session resumes from a
+file: what exists, what is missing, where.*
 
 **Present in the tree (state as of Step 5 close)**
 
@@ -1271,8 +1346,8 @@ what is missing, where.*
   itself now has direct coverage — `core/resume_test.go` drives it through
   `Resume` (approved-executes-once pins the exact 2 reads + 1 write
   arithmetic, the failed-write path pins `response="301"` → ok:false);
-  Step 6's invariant suite still owns the end-to-end proof through the
-  full engine.
+  Step 6's invariant suite now owns the end-to-end proof through the full
+  engine (5 `TestInvariant*` tests in `core/invariants_test.go`, green).
 - `NoCameraMessage` guard (core/camera.go:144): present, never triggered.
 - `CameraSystemRules` (core/config.go:76): present verbatim, never appended
   to any prompt.
@@ -1317,22 +1392,24 @@ what is missing, where.*
   `App.tsx` rewire (`PendingApproval`, `resumeIdxRef` busy management,
   composer lock), four approval scenarios in `App.test.tsx`, three unit pins
   in `approvalFormat.test.ts`, five green gates.
-- **Step 6 — invariant suite (httptest camera + scripted LLM): absent.**
-  Camera test files now exist (`investigate_test.go`, `propose_test.go`,
-  `resume_test.go`) with httptest fixtures proving propose and
-  reject/not-found/expired make ZERO write requests, and the
-  approved path makes the exact 2-read + 1-write arithmetic; Step 6's
-  suite still needs to prove these invariants end-to-end through the full
-  engine (full LLM loop → park → resume → single merged write) rather
-  than at the actor-cluster level Step 4 pins.
+- **Step 6 — invariant suite (httptest camera + scripted LLM): DONE 2026-12-10
+  ✅.** See the step entry above: `core/invariants_test.go` (5
+  `TestInvariant*` end-to-end proofs through the full engine — zero set*
+  before decision, one merged full-field write after approve with the
+  wire-order query byte-pinned, read-back verified, reject/wrong-id
+  zero-writes, flat odattr flow, camera-unset guards), five green gates.
 - **Step 7 — Close + live check: deferred by design.** No camera is
-  reachable from this box, so per the plan's own fallback
-  (`go_migration.md` L1027–L1029) the Step-6 httptest suite is the exit
-  criterion and the live check stands as a recorded deferral. The Phase 8
-  lines of the §9 checklist stay deliberately unticked.
+  reachable from this box — now EVIDENCED, not assumed: `.env` sets a
+  camera URL (192.168.2.224) but a live probe returns HTTP 000 (timeout,
+  2026-12-10) — so per the plan's own fallback (`go_migration.md`
+  L1182–L1184, "If no camera is reachable…") the Step-6 httptest suite is
+  the exit criterion and the live check stands as a recorded deferral.
+  Remaining for Step 7: record the deferral in the report, tick the Phase
+  8 lines of the §9 checklist (decide whether the system-prompt line
+  L1381–L1384 is fully Phase 8 or partly Phase 9), commit.
 
-**Where to resume:** Step 6 (invariant suite: httptest camera + scripted
-LLM — zero set* before decision, one merged full-field write after approve,
-read-back verified, reject/wrong-id/expired → zero writes) is the next
-missing piece. Step 5's UI-level approval flow is done and tested; the
-end-to-end engine proof is Step 6's job per the plan's own exit criteria.
+**Where to resume:** Step 7 — the Phase 8 close (record the camera-check
+deferral with the HTTP 000 evidence, tick the §9 Phase 8 lines, report
+entry + commit). Step 6's end-to-end engine proof is DONE (5
+`TestInvariant*` tests green); after Step 7 closes, Phase 9 (codebase RAG
+tools, `go_migration.md` L1191+) is next.
