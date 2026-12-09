@@ -35,9 +35,19 @@ import {t} from "./i18n";
  * does); `send` synchronously replays the queued script through it and
  * exposes `__setScript`/`__reset` as test-only seams (they exist at runtime
  * on this mock — not on the real `./agent`).
+ *
+ * `resolve` (Phase 8, Step 5) mirrors the Go backend's fire-and-forget shape:
+ * it records the call and synchronously replays the queued *resolve* script
+ * through the SAME registered listener — exactly how the real resume events
+ * arrive over the one subscription while `App`'s `resumeIdxRef` routes them.
  */
 vi.mock("./agent", () => {
-    const state = {listener: null as null | ((e: unknown) => void), script: [] as unknown[]};
+    const state = {
+        listener: null as null | ((e: unknown) => void),
+        script: [] as unknown[],
+        resolveScript: [] as unknown[],
+        resolveCalls: [] as Array<[string, string]>,
+    };
     const transport = {
         subscribe(cb: (e: unknown) => void) {
             state.listener = cb;
@@ -52,12 +62,28 @@ vi.mock("./agent", () => {
             }
             return Promise.resolve();
         },
+        resolve(planID: string, decision: string): Promise<void> {
+            state.resolveCalls.push([planID, decision]);
+            const events = state.resolveScript.splice(0, state.resolveScript.length);
+            for (const ev of events) {
+                state.listener?.(ev);
+            }
+            return Promise.resolve();
+        },
         __setScript(events: unknown[]) {
             state.script = events.slice();
+        },
+        __setResolveScript(events: unknown[]) {
+            state.resolveScript = events.slice();
+        },
+        __resolveCalls(): Array<[string, string]> {
+            return state.resolveCalls.slice();
         },
         __reset() {
             state.script = [];
             state.listener = null;
+            state.resolveScript = [];
+            state.resolveCalls = [];
         },
     };
     return {transport, openUrl: (_url: string) => {
@@ -68,6 +94,10 @@ vi.mock("./agent", () => {
 // Access to the test-only seams (the real module types don't declare them).
 const setScript = (events: readonly AgentEvent[]) =>
     (transport as unknown as {__setScript(e: AgentEvent[]): void}).__setScript([...events]);
+const setResolveScript = (events: readonly AgentEvent[]) =>
+    (transport as unknown as {__setResolveScript(e: AgentEvent[]): void}).__setResolveScript([...events]);
+const resolveCalls = (): Array<[string, string]> =>
+    (transport as unknown as {__resolveCalls(): Array<[string, string]>}).__resolveCalls();
 const resetMock = () => (transport as unknown as {__reset(): void}).__reset();
 
 /**
@@ -96,9 +126,47 @@ const SCRIPT_ERROR: readonly AgentEvent[] = [
     {kind: "error", text: "boom: simulated failure"},
 ];
 
+// ---------------- Phase 8, Step 5 — approval panel fixtures ---------------- //
+
+/** A pending camera plan: one group-scoped + one flat command (exact wire shape). */
+const PLAN_ID = "ab12cd34ef56";
+const CHANGES: unknown[] = [
+    {command_id: "mdattr", key: 1, params: {s: 85, enable: 1}},
+    {command_id: "odattr", key: null, params: {enable: "1"}},
+];
+
+// `formatChangeLines` output for CHANGES — fields sorted per change, group
+// row shows `mdattr/area=1`, the flat row carries no key (byte-exact).
+const CODE_LINES = "- mdattr/area=1: enable=1, s=85\n- odattr: enable=1";
+
+/** Proposal turn: narration, then the terminal `approval` event. */
+const SCRIPT_APPROVAL: readonly AgentEvent[] = [
+    {kind: "status", code: "thinking"},
+    {kind: "token", text: "I propose this plan. "},
+    {kind: "approval", plan_id: PLAN_ID, changes: CHANGES, expires_in_seconds: 600},
+];
+
+/**
+ * Resume stream for a decision (the Go backend replays these over the SAME
+ * subscription — the mock's `resolve` does exactly that): the status cue
+ * (`executing` / `rejecting`), the answer tokens, `done`.
+ */
+function resumeScript(
+    decision: "approve" | "reject",
+    pieces: readonly string[],
+): readonly AgentEvent[] {
+    return [
+        {kind: "status", code: decision === "approve" ? "executing" : "rejecting"},
+        ...pieces.map((text) => ({kind: "token", text}) as AgentEvent),
+        {kind: "done", text: pieces.join("")},
+    ];
+}
+
 const composer = () =>
     screen.getByPlaceholderText(/Type your question|Gib hier deine Frage ein/);
 const bubbleCount = () => document.querySelectorAll(".bubble").length;
+// No @testing-library/jest-dom in this setup — plain DOM property checks.
+const btn = (name: string) => screen.getByRole("button", {name}) as HTMLButtonElement;
 
 /**
  * Type into the composer and press Enter (the native submit path).
@@ -205,5 +273,88 @@ describe("App (test_main.py ports, plan step 21)", () => {
         expect(screen.getByRole("button", {name: DE.suggestions[0]})).toBeTruthy();
         // The English copy is gone.
         expect(screen.queryByPlaceholderText(/Type your question/)).toBeNull();
+    });
+});
+
+describe("approval panel (Phase 8, Step 5)", () => {
+    beforeEach(() => {
+        resetMock();
+    });
+    afterEach(() => cleanup());
+
+    it("shows the panel when the approval event arrives, and locks the composer", async () => {
+        setScript(SCRIPT_APPROVAL);
+        render(<App/>);
+        await submit("Turn on motion detection for area 1");
+
+        // The panel renders in the Python order: title, hint, code, expires…
+        const panel = await screen.findByRole("group", {name: EN.approval_title});
+        expect(panel.textContent).toContain(CODE_LINES);
+        expect(screen.getByText(EN.expires.replace("{seconds}", "600"))).toBeTruthy();
+        // …the "ready" cue replaced the shimmer…
+        expect(screen.getByText(EN.approval_ready)).toBeTruthy();
+        // …the proposal narration survived as the assistant message…
+        expect(screen.getByText("I propose this plan.")).toBeTruthy();
+        // …and both decision buttons are live and enabled.
+        expect(btn(EN.approve).disabled).toBe(false);
+        expect(btn(EN.reject).disabled).toBe(false);
+        // The composer stays locked while the plan awaits a decision.
+        expect((composer() as HTMLTextAreaElement).disabled).toBe(true);
+    });
+
+    it("approve path: consumes the decision once, narrates the resume, freezes the panel", async () => {
+        setScript(SCRIPT_APPROVAL);
+        setResolveScript(resumeScript("approve", ["Applied: ", "motion detection is on."]));
+        render(<App/>);
+        await submit("Turn on motion detection for area 1");
+
+        await screen.findByRole("group", {name: EN.approval_title});
+        fireEvent.click(screen.getByRole("button", {name: EN.approve}));
+
+        // The resume narration streamed into its own bubble…
+        expect(await screen.findByText("Applied: motion detection is on.")).toBeTruthy();
+        // …the decision went to the exact parked plan, exactly once…
+        expect(resolveCalls()).toEqual([[PLAN_ID, "approve"]]);
+        // …the executing caption appeared, both buttons froze…
+        expect(document.querySelector(".approval-caption--decided")?.textContent).toBe(EN.executing);
+        expect(btn(EN.approve).disabled).toBe(true);
+        expect(btn(EN.reject).disabled).toBe(true);
+        // …and the composer unlocked again (the plan is decided).
+        expect((composer() as HTMLTextAreaElement).disabled).toBe(false);
+        // User + proposal + resume = exactly three bubbles.
+        expect(bubbleCount()).toBe(3);
+    });
+
+    it("reject path: decides once with 'reject' and shows the rejecting caption", async () => {
+        setScript(SCRIPT_APPROVAL);
+        setResolveScript(resumeScript("reject", ["Rejected — ", "nothing was written."]));
+        render(<App/>);
+        await submit("Turn on motion detection for area 1");
+
+        await screen.findByRole("group", {name: EN.approval_title});
+        fireEvent.click(screen.getByRole("button", {name: EN.reject}));
+
+        expect(await screen.findByText("Rejected — nothing was written.")).toBeTruthy();
+        expect(resolveCalls()).toEqual([[PLAN_ID, "reject"]]);
+        expect(document.querySelector(".approval-caption--decided")?.textContent).toBe(EN.rejecting);
+        expect(btn(EN.approve).disabled).toBe(true);
+        expect((composer() as HTMLTextAreaElement).disabled).toBe(false);
+    });
+
+    it("New chat clears a pending approval panel and unlocks the composer", async () => {
+        setScript(SCRIPT_APPROVAL);
+        render(<App/>);
+        await submit("Turn on motion detection for area 1");
+
+        // Panel present, composer locked…
+        expect(await screen.findByRole("group", {name: EN.approval_title})).toBeTruthy();
+        expect((composer() as HTMLTextAreaElement).disabled).toBe(true);
+
+        fireEvent.click(screen.getByRole("button", {name: /New chat/}));
+
+        // …everything about the plan is gone, and asking is possible again.
+        expect(screen.queryByRole("group", {name: EN.approval_title})).toBeNull();
+        expect(bubbleCount()).toBe(0);
+        expect((composer() as HTMLTextAreaElement).disabled).toBe(false);
     });
 });

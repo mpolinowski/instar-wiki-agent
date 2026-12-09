@@ -1125,6 +1125,18 @@ clean, `gofmt` clean on the touched files; `pytest tests/ -q` 102 passed,
 *Exit criteria:* `npm test` scenarios green (panel appears, approve path,
 reject path, new-chat clear) → plan ✅ + report entry + commit.
 
+Gate (2026-12-09, re-run at close, not assumed): `go vet ./...` clean;
+`go test ./...` — `core` ok 13.5 s (full suite green); `pytest tests/ -q`
+102 passed, 1 skipped (byte parity — Python untouched this step); frontend
+`tsc && vite build` green (bundle 235.59 kB), `vitest run` 12/12 (2 files,
+1.0 s); `~/go/bin/wails build` green in 11.9 s. `gofmt -l` flags five
+PRE-EXISTING committed files (comment-alignment / struct-tag padding from
+earlier steps; Step 5 touched zero Go files) — fixed in a separate
+formatting-only commit. The TS `formatChangeLines` port was verified
+byte-identical against the LIVE Python `format_change_lines` on every shape
+the unit tests pin (group row, flat row, `(no fields)`, missing
+`command_id`, non-dict fallback incl. the `'oops'` repr quoting).
+
 #### Step 6 — Invariant suite (httptest camera + scripted LLM) + optional camera
 
 Mirrors `tests/test_camera.py::test_graph_*` end-to-end (stdlib `httptest`

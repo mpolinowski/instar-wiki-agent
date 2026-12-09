@@ -6,12 +6,12 @@ export function OpenURL(arg1) {
   return window['go']['main']['App']['OpenURL'](arg1);
 }
 
-export function StopQuery() {
-  return window['go']['main']['App']['StopQuery']();
-}
-
 export function ResolveApproval(arg1, arg2) {
   return window['go']['main']['App']['ResolveApproval'](arg1, arg2);
+}
+
+export function StopQuery() {
+  return window['go']['main']['App']['StopQuery']();
 }
 
 export function StreamQuery(arg1) {

@@ -3,8 +3,8 @@
 
 export function OpenURL(arg1:string):Promise<void>;
 
-export function StopQuery():Promise<void>;
-
 export function ResolveApproval(arg1:string,arg2:string):Promise<void>;
+
+export function StopQuery():Promise<void>;
 
 export function StreamQuery(arg1:string):Promise<void>;

@@ -21,6 +21,7 @@ import {t, type Lang} from "./i18n";
 import {Header} from "./components/Header";
 import {MessageBubble} from "./components/MessageBubble";
 import {StatusCue, type CueTone} from "./components/StatusCue";
+import {ApprovalPanel, type ApprovalPlan, type Decision} from "./components/ApprovalPanel";
 import {Composer} from "./components/Composer";
 import {SuggestionPills} from "./components/SuggestionPills";
 import "./theme.css";
@@ -30,11 +31,22 @@ interface Cue {
     text: string;
 }
 
+/** One pending camera plan (the terminal `approval` payload) + its decision. */
+interface PendingApproval {
+    plan: ApprovalPlan;
+    /** `null` until the user clicks; frozen on the chosen decision after. */
+    decision: Decision | null;
+}
+
 interface Turn {
     user: string;
     /** The answer, "" while it has not started (a failed turn stays ""). */
     assistant: string;
+    /** Narration after the decision (the resumed run); "" until one is made. */
+    resume: string;
     cue: Cue;
+    /** Present when this turn paused on a camera plan (Phase 8). */
+    approval?: PendingApproval;
 }
 
 // Localized cue label for a wire status code (exact wire codes: agent.ts).
@@ -93,11 +105,19 @@ function App() {
     const [draft, setDraft] = useState("");
     const threadRef = useRef<HTMLDivElement>(null);
     const busyRef = useRef(false); // synchronous double-submit guard
+    // Non-null while a decision's resume stream is in flight: token events
+    // are then routed into that turn's `resume` narration instead of the
+    // proposal/answer bubble. Cleared by the resume's terminal event.
+    const resumeIdxRef = useRef<number | null>(null);
     const probeRef = useRef<E2eProbe | null>(null);
     const captureRef = useRef<string | null>(null);
     const captureQueueRef = useRef<Promise<unknown>>(Promise.resolve());
 
     const strings = t(lang);
+
+    /** True while any turn holds a plan the user has not yet decided. */
+    const hasPendingPlan = (ts: readonly Turn[]) =>
+        ts.some((t) => t.approval !== undefined && t.approval.decision === null);
 
     // Keep the thread pinned to the latest content.
     useEffect(() => {
@@ -136,6 +156,12 @@ function App() {
                     const cue = statusLabel(e.code, lang);
                     patchLast((turn) => ({...turn, cue}));
                 } else if (e.kind === "token") {
+                    // Capture the routing decision NOW, at event time: the ref
+                    // may change before React flushes the patch below. While a
+                    // decision's resume is in flight the same wire events flow
+                    // over this one subscription, and the narration belongs to
+                    // the decided turn's `resume` field, not its answer bubble.
+                    const resuming = resumeIdxRef.current !== null;
                     patchLast((turn) => ({
                         ...turn,
                         // First token: the shimmering cue collapses to done.
@@ -143,27 +169,48 @@ function App() {
                             turn.cue.tone === "thought"
                                 ? turn.cue
                                 : {tone: "thought", text: t(lang).thought},
-                        assistant: turn.assistant + e.text,
+                        ...(resuming
+                            ? {resume: turn.resume + e.text}
+                            : {assistant: turn.assistant + e.text}),
                     }));
                 } else if (e.kind === "approval") {
-                    // Terminal. The ApprovalPanel lands in Phase 8; for now the
-                    // turn rests in the "ready" state (main.py's approval cue).
+                    // Terminal: the run is parked on a camera plan — nothing
+                    // written yet. Keep any narration as the proposal message,
+                    // park the plan for the decision, set the "ready" cue.
+                    // Also arrives mid-resume when the model re-proposes after
+                    // a decision (main.py L241-245): the fresh plan replaces
+                    // the decided one and locks the composer again.
+                    resumeIdxRef.current = null;
                     patchLast((turn) => ({
                         ...turn,
                         cue: {tone: "approval", text: t(lang).approval_ready},
+                        approval: {
+                            plan: {
+                                plan_id: e.plan_id,
+                                changes: e.changes,
+                                expires_in_seconds: e.expires_in_seconds,
+                            },
+                            decision: null,
+                        },
                     }));
                     endTurn();
                 } else if (e.kind === "done") {
                     // Terminal. Its full text is the token concat by design —
-                    // the bubble already shows it. Zero tokens → no-response.
-                    patchLast((turn) =>
-                        turn.assistant === ""
-                            ? {...turn, cue: {tone: "no-response", text: t(lang).no_response}}
-                            : turn,
-                    );
+                    // the bubble already shows it. Zero tokens → no-response,
+                    // but only on the ask path: Rust's decideTurn has no
+                    // no-response check on the resume path either.
+                    if (resumeIdxRef.current === null) {
+                        patchLast((turn) =>
+                            turn.assistant === ""
+                                ? {...turn, cue: {tone: "no-response", text: t(lang).no_response}}
+                                : turn,
+                        );
+                    }
+                    resumeIdxRef.current = null;
                     endTurn();
                 } else if (e.kind === "error") {
                     // Terminal. Error cue; the assistant bubble is never created.
+                    resumeIdxRef.current = null;
                     patchLast((turn) => ({
                         ...turn,
                         cue: {tone: "error", text: `${t(lang).error_prefix}${e.text}`},
@@ -192,7 +239,7 @@ function App() {
 
     async function runAsk(rawQuery: string) {
         const q = rawQuery.trim();
-        if (!q || busyRef.current) {
+        if (!q || busyRef.current || hasPendingPlan(turns)) {
             return; // the Go run-guard would refuse anyway; don't even ask
         }
         busyRef.current = true;
@@ -200,7 +247,7 @@ function App() {
         setActive(true);
         setTurns((ts) => [
             ...ts,
-            {user: q, assistant: "", cue: {tone: "thinking", text: s.thinking}},
+            {user: q, assistant: "", resume: "", cue: {tone: "thinking", text: s.thinking}},
         ]);
         try {
             await transport.send(q);
@@ -215,6 +262,61 @@ function App() {
                 cue: {tone: "error", text: `${s2.error_prefix}${String(err)}`},
             }));
         }
+    }
+
+    /**
+     * Decide a paused plan (Step 4's `ResolveApproval`) and receive the resumed
+     * run. Mirrors `main.py::_render_approval_panel`'s decision path: freeze
+     * the buttons + caption, consume the decision exactly once, stream the resume
+     * narration as the turn's `resume` message, and handle the re-proposal
+     * (`approval` again) by parking the fresh plan.
+     *
+     * The one architectural difference from the Rust track: Go's
+     * `ResolveApproval` (app.go) is fire-and-forget — acquire → launch → nil —
+     * so the resumed events arrive over the SAME subscription, not a per-call
+     * callback. `resumeIdxRef` bridges the two: it routes token events into this
+     * turn's `resume` field and is cleared by the resume's terminal event, which
+     * also releases busy via `endTurn`. Rust's blocking command instead frees
+     * busy in a `finally` after its stream ends.
+     */
+    function decideTurn(idx: number, decision: Decision) {
+        const s = t(lang);
+        if (busyRef.current) {
+            return;
+        }
+        const plan = turns[idx]?.approval?.plan;
+        if (!plan) {
+            return;
+        }
+        busyRef.current = true;
+        // Route the resume's token events into this turn's `resume` field.
+        resumeIdxRef.current = idx;
+
+        // Freeze the buttons and surface the executing/rejecting caption.
+        patchLast((turn) =>
+            turn.approval ? {...turn, approval: {...turn.approval, decision}} : turn,
+        );
+        // The resume's first status cue will be `executing` / `rejecting`.
+        patchLast((turn) => ({
+            ...turn,
+            cue: {
+                tone: decision === "approve" ? "executing" : "rejecting",
+                text: decision === "approve" ? s.executing : s.rejecting,
+            },
+        }));
+        setActive(true);
+
+        transport.resolve(plan.plan_id, decision).catch((err) => {
+            // Command-level rejection (run-guard, bad plan id) — the same
+            // "no answer" shape as runAsk's catch. The happy path needs no
+            // continuation here: the resume's terminal event releases busy.
+            resumeIdxRef.current = null;
+            patchLast((turn) => ({
+                ...turn,
+                cue: {tone: "error", text: `${s.error_prefix}${String(err)}`},
+            }));
+            endTurn();
+        });
     }
 
     function newChat() {
@@ -259,21 +361,42 @@ function App() {
                         />
                     )}
 
-                    {turns.map((turn, i) => (
-                        <div key={i} className="turn">
-                            <div className="row-user">
-                                <div className="bubble">{turn.user}</div>
+                    {turns.map((turn, i) => {
+                        // The decided turn is always the last one while its
+                        // resume streams (a pending plan locks the composer),
+                        // so the last-turn convention matches Rust's isLive.
+                        const isLive = active && i === turns.length - 1;
+                        return (
+                            <div key={i} className="turn">
+                                <div className="row-user">
+                                    <div className="bubble">{turn.user}</div>
+                                </div>
+                                <StatusCue tone={turn.cue.tone} text={turn.cue.text} />
+                                {turn.assistant !== "" && (
+                                    <MessageBubble
+                                        role="assistant"
+                                        content={turn.assistant}
+                                        streaming={isLive && !turn.approval}
+                                    />
+                                )}
+                                {turn.approval && (
+                                    <ApprovalPanel
+                                        plan={turn.approval.plan}
+                                        lang={lang}
+                                        decision={turn.approval.decision}
+                                        onDecide={(d) => void decideTurn(i, d)}
+                                    />
+                                )}
+                                {turn.resume !== "" && (
+                                    <MessageBubble
+                                        role="assistant"
+                                        content={turn.resume}
+                                        streaming={isLive && turn.approval?.decision != null}
+                                    />
+                                )}
                             </div>
-                            <StatusCue tone={turn.cue.tone} text={turn.cue.text} />
-                            {turn.assistant !== "" && (
-                                <MessageBubble
-                                    role="assistant"
-                                    content={turn.assistant}
-                                    streaming={active && i === turns.length - 1}
-                                />
-                            )}
-                        </div>
-                    ))}
+                        );
+                    })}
                 </div>
 
                 <Composer
@@ -284,7 +407,7 @@ function App() {
                         setDraft("");
                         void runAsk(draft);
                     }}
-                    disabled={active}
+                    disabled={active || hasPendingPlan(turns)}
                 />
             </div>
         </div>
