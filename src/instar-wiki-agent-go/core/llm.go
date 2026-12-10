@@ -415,13 +415,83 @@ type ToolCallFragment struct {
 }
 
 // ---------------------------------------------------------------------------
-// Embeddings (Phase 9 — kept as a stub to freeze the client surface)
+// Embeddings (Phase 9 — the codebase RAG query vector)
 // ---------------------------------------------------------------------------
 
-// Embed sends one input to the embeddings endpoint and returns the vector.
-// (Lands with the codebase RAG step.)
+// Embed sends one input to the embeddings endpoint and returns the vector
+// (parity: the Rust client's embed — wire body {model, input} with input as
+// a PLAIN STRING, Bearer auth, data[0].embedding out). Error shapes mirror
+// the Rust client: transport failure → UnreachableError; non-2xx → APIError
+// carrying the raw body; 200-with-unparseable-body, missing data[0].embedding,
+// or an all-non-numeric vector → typed APIError, never a panic.
 func (c *LlmClient) Embed(ctx context.Context, model, input string) ([]float64, error) {
-	return nil, notImplemented("Embed lands with the codebase step (Phase 9)")
+	if c.HTTP == nil {
+		c.HTTP = http.DefaultClient
+	}
+	payload, err := json.Marshal(map[string]any{"model": model, "input": input})
+	if err != nil {
+		return nil, &APIError{Status: 200, Body: "request marshal: " + err.Error()}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/embeddings", strings.NewReader(string(payload)))
+	if err != nil {
+		return nil, &UnreachableError{BaseURL: c.BaseURL, Reason: err.Error()}
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, &UnreachableError{BaseURL: c.BaseURL, Reason: err.Error()}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		errBody, _ := readAllLossy(resp.Body)
+		return nil, &APIError{Status: resp.StatusCode, Body: errBody}
+	}
+	raw, err := readAllLossy(resp.Body)
+	if err != nil {
+		return nil, &APIError{Status: 200, Body: err.Error()}
+	}
+	var parsed any
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		return nil, &APIError{Status: 200, Body: err.Error()}
+	}
+	vec, ok := embedVector(parsed)
+	if !ok {
+		return nil, &APIError{Status: 200, Body: "missing data[0].embedding"}
+	}
+	if len(vec) == 0 {
+		return nil, &APIError{Status: 200, Body: "empty embedding vector"}
+	}
+	return vec, nil
+}
+
+// embedVector walks data[0].embedding the way Rust's pointer("/data/0/embedding")
+// navigation does: any missing or mis-typed level is a failure, and only the
+// numeric entries of the array are kept (Rust filter_map parity).
+func embedVector(parsed any) ([]float64, bool) {
+	obj, ok := parsed.(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	data, ok := obj["data"].([]any)
+	if !ok || len(data) == 0 {
+		return nil, false
+	}
+	first, ok := data[0].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	emb, ok := first["embedding"].([]any)
+	if !ok {
+		return nil, false
+	}
+	vec := make([]float64, 0, len(emb))
+	for _, entry := range emb {
+		if f, ok := entry.(float64); ok {
+			vec = append(vec, f)
+		}
+	}
+	return vec, true
 }
 
 // notImplemented — a readable marker for surfaces that are frozen now and

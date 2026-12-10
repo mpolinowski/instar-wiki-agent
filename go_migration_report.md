@@ -1376,12 +1376,114 @@ next session resumes from a file, not from memory.*
   artifact read-only, embed the query via Ollama, hand-rolled cosine rank,
   enclosing-span context) — no SQLite/HNSW/Chroma on the Go side.
 
-### Steps 6–7 — remaining scope (verified inventory, 2026-11-16, updated 2026-12-10 — Phase 8 COMPLETE)
+## Phase 9 — Codebase RAG tools (object-detection source search)
 
-*Not step entries — Step 6 and Step 7 both closed green on 2026-12-10
-(Steps 2–5 closed earlier, see the entries above). This block is the
-state of the code read, not remembered, so the next session resumes from a
-file: what exists, what is missing, where.*
+### Step 1 — `core/codebase.go` (load, embed, rank, context) ✅ DONE 2026-12-10
+
+- **Delivered**
+  - `core/codebase.go` (NEW, 576 lines): the whole RAG layer —
+    `searchCodebase` (order of operations mirrors `codebase.py search_code`:
+    limit gate FIRST, then index load, then query embed — even for an empty
+    collection, then f32 cosine scoring, stable descending sort, k-cut),
+    `loadCodeIndex` (dual-path read: `{db}/{collection}/code_index.json`
+    then `{db}/code_index.json`), `embedQuery` (base resolved AT USE TIME:
+    `CODE_EMBEDDING_BASE_URL` falling back to `LLM_BASE_URL`; failures
+    propagate RAW — `agent.py` catches only `CodebaseError`, so an embed
+    failure must escape the wrapper uncaught, exactly like Python),
+    `cosine32` (vectors stored `[][]float32`, accumulated in f64, 0.0 on
+    dimension mismatch or zero denominator), `getCodeContext` (3-arg
+    signature; branch order verified against Python: start_index-missing
+    early-return → stored-span branch → char-window branch; the 12 000-char
+    `[truncated]` cap applies to the span/window branches ONLY),
+    `normalizeNewlines` (Python universal-newline `read_text` semantics),
+    `pySliceLines`/`pySliceChars` (Python slice-clamping semantics),
+    `assembleContext`, `CodebaseError`.
+  - `core/codebase_test.go` (NEW, 451 lines): 10 tests — seven
+    `get_code_context` branches mirroring `tests/test_codebase.py` stage 2
+    (:148 enclosing span, :172 assets-tree fallback, :191 shape-4 missing
+    source, :209 window fallback, :231 shape-3 unknown chunk, :246
+    start_index 0-is-real, :269 offset-missing header) plus shape-1
+    missing-index (:289), shape-2 bad-limit, and the Go-only cosine-ranking
+    test. All four Python error shapes byte-pinned; the shape-1 pin uses the
+    model in SINGLE QUOTES (`'qwen3-embedding:0.6b'`) mirroring Python's
+    `_fake_settings`.
+  - `core/llm.go`: `Embed` method — wire body `{model, input}` with input
+    as a PLAIN STRING, Bearer auth, `data[0].embedding` out; typed errors
+    (`UnreachableError` / `APIError`), never a panic.
+  - `core/settings.go`: `CodebaseConfig` + `CODE_*` env wiring (
+    `CODE_COLLECTION`, `CODE_DB_DIR`, `CODE_ASSETS_DIR`,
+    `CODE_EMBEDDING_MODEL`, `CODE_EMBEDDING_BASE_URL`), defaults mirroring
+    `config.py` semantics; empty `EmbeddingBaseURL` means "fall back to
+    `LLM.BaseURL` at use time".
+  - Gate evidence paragraph appended to the Step 1 section of
+    `go_migration.md` (re-run at close, not assumed): `go vet` clean;
+    `go test -count=1 ./...` core ok; `pytest tests/ -q` 102 passed, 1
+    skipped (Python untouched); vitest 12/12 (frontend untouched);
+    `wails build` green in 3.32 s; project-tree `gofmt -l` clean.
+- **Issues / gotchas**
+  - **Stale planning figures.** The plan (and this report's earlier
+    inventory) said 621 chunks / 35 files; the artifact audit found
+    **2474 chunks / 96 files / dim 1024**, all chunks sharing the keyset
+    (source, absolute_path, language, chunk_index, start_index, enclosing,
+    snippet), `start_index` never null in the real artifact, `enclosing`
+    null in 2012 module-level chunks. No behaviour impact — ranking is
+    in-memory O(n·d) — but the corrected figures are the record now.
+  - **Runtime AST vs stored span (deliberate divergence).** Python's
+    `get_code_context` re-derives the enclosing span AT RUNTIME via
+    `_enclosing_definition`; Go never runs an AST and slices the stored
+    `enclosing` span. Consequence: the five Python
+    `_enclosing_definition` tests (`tests/test_codebase.py:58–111`) have NO
+    Go counterpart — they exercise a resolver Go deliberately replaces. Go
+    span-branch fixtures must supply `enclosing` in the JSON index; the
+    window/offset-missing tests leave it null.
+  - **`getCodeContext` arg-shape difference.** Python's
+    `get_code_context(..., chunk_index=0, start_index=None)` accepts a
+    start_index; Go's `getCodeContext(settings, source, chunkIndex int)`
+    takes none — the offset comes from the stored chunk's `start_index`
+    field. Test fixtures control the branch via stored data, not call args.
+  - **Float `start_index` divergence.** Python accepts a float start_index
+    (str slicing); Go's `*int` JSON decode rejects floats. Accepted — the
+    exporter writes ints; noted, not chased.
+  - **Index gate divergence.** Python gates on `chroma.sqlite3`; Go gates on
+    the JSON artifact (dual-path). The error MESSAGE shape is pinned
+    identically either way. Deliberate: no Chroma in Go.
+  - **Go-only error shapes, recorded not chased:** `"Failed to read %s: %s"`,
+    `"Codebase index at %s is not valid JSON: %s"`, and embedQuery's
+    `"embedding endpoint returned an empty vector"` — Go failure modes with
+    no byte-identical Python counterpart.
+  - **The draft test file was written against an imagined API** and needed a
+    full rewrite: wrong fixture body, hardcoded offsets (now computed via
+    `strings.Index`), plain strings/ints where the struct wants
+    `*string`/`*int` (helpers `strPtr`/`intPtr`), 4-arg `getCodeContext`
+    calls, ctx-less `searchCodebase` calls, a nonexistent handler-style HTTP
+    double (replaced with tools_test.go's fixed-body `newHTTPDouble`),
+    per-chunk vectors in a Go map (the real artifact stores a top-level
+    `"vectors"` array paired index-for-index with chunks), contradictory
+    ranking vectors (a=[1,0,0]/b=[0,1,0]/c=[1,0.1,0] expecting [c, b] —
+    replaced with c=[-1,0,0] so the hand-computed order is [a, b]), and
+    `"nomic-embed-text"` where Python's fixture uses
+    `'qwen3-embedding:0.6b'`. Lesson: write tests against the real API
+    surface, verified by reading it — not from a draft's memory of it.
+  - gofmt caught alignment drift in both new files on first write; `-w`
+    applied, full suite re-run green afterwards.
+- **Time** — one context window; no reliable per-session clock kept. Same
+  order as Steps 4–6 (bulk of the window went into verifying ground truth —
+  signatures, JSON tags, wire shapes, the Python fixture line map — before
+  the test rewrite).
+- **Difficulty read:** medium. The implementation compiled first-try because
+  the ground truth had been pinned by full reads beforehand; the test file
+  was the real work, and the contradiction hunt (draft vs real API) is where
+  the time went. Step 2 (tool wiring + two-step turn + live A/B) is next —
+  the engine fold already handles the tool surface, so it is mostly
+  registration, the `CodebaseRules` prompt append, and the scripted-LLM turn
+  test.
+
+### Steps 6–7 + Phase 9 Step 1 — remaining scope (verified inventory, 2026-11-16, updated 2026-12-10 — Phase 8 COMPLETE, Phase 9 Step 1 DONE)
+
+*Not step entries — Steps 6–7 closed green on 2026-12-10 (Steps 2–5 closed
+earlier, see the entries above), and Phase 9 Step 1 closed the same day.
+This block is the state of the code read, not remembered, so the next
+session resumes from a file: what exists, what is missing, where.*
 
 **Present in the tree (state as of Step 5 close)**
 
@@ -1456,15 +1558,37 @@ file: what exists, what is missing, where.*
   criterion. §9 Phase 8 lines ticked (three fully-evidenced lines; two
   compound lines with Phase-9 clauses left unticked on purpose — reasoning
   in the plan's Step-7 Gate paragraph). Phase 8 header marked ✅.
+- **Phase 9 Step 1 — `core/codebase.go` RAG layer: DONE 2026-12-10 ✅.**
+  See the step entry above: `searchCodebase` / `loadCodeIndex` / `embedQuery`
+  / `cosine32` / `getCodeContext` + `CodebaseConfig` env wiring + `Embed`
+  in llm.go, 10 tests (all four Python error shapes byte-pinned), five green
+  gates. Artifact audit corrected the plan's figure: real index is 2474
+  chunks / 96 files / 1024-d, not 621 / 35.
 
-**Where to resume:** Phase 9 Step 1 — `core/codebase.go` (codebase RAG
-tools; plan `go_migration.md` L1213+): load
-`db/object_detection/code_index.json` read-only (621 chunks, 35 files,
-1024-d vectors, `qwen3-embedding:0.6b`, precomputed `enclosing` spans),
-embed the query via the Ollama embeddings endpoint, hand-rolled cosine rank,
-enclosing-span context with a character-window fallback, 12k cap — error
-strings byte-pinned against `core/codebase.py`. No SQLite/HNSW/Chroma in
-Go; `scripts/build_code_db.py` stays Python-only, deliberately not ported.
-Phase 8 is COMPLETE (live camera check stands as a recorded deferral —
-re-run it from a network that can reach 192.168.2.224 whenever one is
-available; no code change needed).
+**Where to resume:** Phase 9 Step 2 — tool wiring in `core/agent.go` (plan
+`go_migration.md`, Phase 9 Step 2): add `search_codebase` +
+`get_code_context` to the `runLoop` tools slice (~L393, after ProposeSchema)
+and the dispatch cases (~L547–563), append `CodebaseRules` (config.go:104)
+byte-exact to the prompt, scripted-LLM turn test including
+`test_search_codebase_tool_returns_structured_error_without_index` (Python
+:348–358 invokes with `{"query": "how are jobs queued", "limit": 3}` and
+asserts payload `ok` False + error containing
+"mcp-server-for-code-vector-ingestion"; BOTH CodebaseError paths in
+agent.py return `json.dumps({"ok": False, "error": str(exc)})`), verify
+embed-error surfacing per agent.py (catches ONLY CodebaseError — embed
+failures must escape the wrapper raw, same as Python), plus a live A/B
+transcript (Ollama live at localhost:11434, `qwen3-embedding:0.6b`
+available). Then Step 3 (close: report, README "Codebase search" section
+~L232, §9 checklist ticks).
+
+Reference facts for Step 2, read not remembered: the real index holds
+**2474 chunks / 96 files / 1024-d vectors** (`db/object_detection/code_index.json`,
+gitignored, 72 MB; the plan's 621/35 figure at go_migration.md L1229 was
+stale — corrected in this report, the plan line is left as history with the
+correction noted in the Phase 9 Step 1 gate paragraph); embeddings via
+`qwen3-embedding:0.6b`; Go reads the static JSON artifact dual-path
+(`{db}/{collection}/code_index.json` then `{db}/code_index.json`), no
+SQLite/HNSW/Chroma; `scripts/build_code_db.py` stays Python-only,
+deliberately not ported. Phase 8 is COMPLETE (live camera check stands as a
+recorded deferral — re-run it from a network that can reach 192.168.2.224
+whenever one is available; no code change needed).

@@ -1,7 +1,7 @@
 package core
 
 // Runtime configuration loaded from the environment / .env file — a 1:1 port
-// of config.py (Phase 8, step 1), minus the Phase 9 CODE_* section.
+// of config.py (Phase 8, step 1 + the Phase 9 CODE_* section).
 //
 // Every external dependency (camera, wiki search, LLM) is configured through
 // the process environment. A .env file is loaded at startup so the app runs
@@ -31,6 +31,14 @@ package core
 //	LLM_TEMPERATURE           0.6
 //	LLM_TOP_P                 0.95
 //	LLM_API_KEY               ollama
+//
+// Optional (codebase RAG — Phase 9; the app works fine without them):
+//
+//	CODE_COLLECTION           object_detection
+//	CODE_EMBEDDING_MODEL      qwen3-embedding:0.6b
+//	CODE_DB_DIR               <project root>/db
+//	CODE_ASSETS_DIR           <project root>/assets/object-detection
+//	CODE_EMBEDDING_BASE_URL   <falls back to LLM_BASE_URL>
 //
 // Validation order and error messages mirror Python's get_settings() exactly:
 // the device URL is validated first, then the wiki keys are all REQUIRED
@@ -116,6 +124,30 @@ func findProjectRoot() (string, bool) {
 		dir = parent
 	}
 	return "", false
+}
+
+// projectRootOrCwd anchors the CODE_* path defaults. Python anchors at
+// __file__ (which always resolves); Go discovers the repo marker from the
+// CWD and falls back to the CWD itself when the marker is unreachable —
+// documented adaptation, see the Phase 9 report.
+func projectRootOrCwd() string {
+	if root, ok := findProjectRoot(); ok {
+		return root
+	}
+	if cwd, err := os.Getwd(); err == nil {
+		return cwd
+	}
+	return "."
+}
+
+// plainEnvGet mirrors Python's os.environ.get(name, default): the default
+// applies ONLY when the variable is unset — an explicitly empty value stays
+// empty (unlike the `or` fallback the path settings use).
+func plainEnvGet(name, defaultValue string) string {
+	if value, ok := os.LookupEnv(name); ok {
+		return value
+	}
+	return defaultValue
 }
 
 func loadDotenvFile(path string) {
@@ -219,11 +251,31 @@ type LLMConfig struct {
 	APIKey      string
 }
 
+// CodebaseConfig — the local vector index over the annotated object-detection
+// source code (parity: CodebaseConfig). Go reads the STATIC JSON artifact
+// ({db_dir}/{collection}/code_index.json, falling back to
+// {db_dir}/code_index.json) instead of a live Chroma store; the artifact is
+// produced by scripts/export_code_index.py from the
+// mcp-server-for-code-vector-ingestion output.
+//
+// Env semantics mirror config.py exactly: Collection and EmbeddingModel are
+// plain get-with-default (an explicitly empty value stays empty), while
+// DBDir and AssetsDir use the Python `or` fallback (empty env → default).
+// EmbeddingBaseURL "" means "fall back to LLM.BaseURL at use time".
+type CodebaseConfig struct {
+	Collection       string
+	DBDir            string
+	AssetsDir        string
+	EmbeddingModel   string
+	EmbeddingBaseURL string
+}
+
 // Settings — aggregate runtime settings for the whole application.
 type Settings struct {
-	Device DeviceConfig
-	Wiki   WikiConfig
-	LLM    LLMConfig
+	Device   DeviceConfig
+	Wiki     WikiConfig
+	LLM      LLMConfig
+	Codebase CodebaseConfig
 
 	MaxPlanAgeSeconds int // a plan is only executable within this window
 	MaxResponseLength int // truncation cap for camera tool output
@@ -373,6 +425,26 @@ func loadSettingsFromEnv() (*Settings, error) {
 		return nil, err
 	}
 
+	// -- codebase (Phase 9; every key optional, validated LAST, like Python) --
+	// Plain-get keys: the default applies only when the variable is UNSET.
+	collection := plainEnvGet("CODE_COLLECTION", "object_detection")
+	embeddingModel := plainEnvGet("CODE_EMBEDDING_MODEL", "qwen3-embedding:0.6b")
+	embeddingBaseURL := os.Getenv("CODE_EMBEDDING_BASE_URL")
+	if embeddingBaseURL != "" {
+		if _, err := checkSchemeHost(embeddingBaseURL, "CODE_EMBEDDING_BASE_URL"); err != nil {
+			return nil, err
+		}
+	}
+	// `or`-fallback keys: an empty env value falls back to the default.
+	dbDir := os.Getenv("CODE_DB_DIR")
+	if dbDir == "" {
+		dbDir = filepath.Join(projectRootOrCwd(), "db")
+	}
+	assetsDir := os.Getenv("CODE_ASSETS_DIR")
+	if assetsDir == "" {
+		assetsDir = filepath.Join(projectRootOrCwd(), "assets", "object-detection")
+	}
+
 	return &Settings{
 		Device: device,
 		Wiki: WikiConfig{
@@ -387,6 +459,13 @@ func loadSettingsFromEnv() (*Settings, error) {
 			TopP:        topP,
 			BaseURL:     baseURL,
 			APIKey:      apiKey,
+		},
+		Codebase: CodebaseConfig{
+			Collection:       collection,
+			DBDir:            dbDir,
+			AssetsDir:        assetsDir,
+			EmbeddingModel:   embeddingModel,
+			EmbeddingBaseURL: embeddingBaseURL,
 		},
 		MaxPlanAgeSeconds: DefaultMaxPlanAgeSeconds,
 		MaxResponseLength: DefaultMaxResponseLength,

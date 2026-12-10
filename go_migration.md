@@ -1266,6 +1266,26 @@ readable tool error, the turn still terminates, never a panic);
 span-slice + window tests mirror `tests/test_codebase.py` → plan ✅ + report
 entry + commit.
 
+Gate (2026-12-10, re-run at close, not assumed): `go vet ./...` clean;
+`go test -count=1 ./...` — `core` ok (7.31 s post-gofmt), incl. the 10 new
+`core/codebase_test.go` tests (7 `get_code_context` branches mirroring
+`tests/test_codebase.py` stage-2 at :148/:172/:191/:209/:231/:246/:269,
+shape-1 missing-index + shape-2 bad-limit gates, and the Go-only cosine
+ranking test); `uv run pytest tests/ -q` 102 passed, 1 skipped (Python
+untouched this step); frontend vitest 12/12 (2 files — zero frontend files
+changed this step); `~/go/bin/wails build` green in 3.32 s; `gofmt -l`
+clean on the project tree after `-w` on the two new files (vendored
+`wails-2.17.0/` third-party debt out of scope). All four Python error
+shapes byte-pinned in the tests (shape 1 with the model in SINGLE QUOTES
+`'qwen3-embedding:0.6b'`, mirroring Python's `_fake_settings`); the
+ranking test uses tools_test.go's fixed-body `newHTTPDouble` and
+hand-computable vectors (query [1,0,0]; a aligned, b orthogonal, c
+anti-aligned → limit 2 keeps [a, b]). Artifact audit correction: the plan
+and the report's earlier inventory said 621 chunks / 35 files; the real
+`db/object_detection/code_index.json` holds **2474 chunks / 96 files /
+1024-d** — no behaviour impact (ranking is in-memory O(n·d)), recorded in
+the report's Step-1 entry.
+
 #### Step 2 — Tool wiring + two-step turn + live A/B
 
 - `core/agent.go`: register `search_codebase(query, limit=5)` and
