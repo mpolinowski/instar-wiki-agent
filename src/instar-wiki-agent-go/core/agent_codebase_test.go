@@ -10,16 +10,19 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// Agent-level codebase tool tests (Phase 9, step 2).
+// Agent-level codebase tool tests (Phase 9, step 2 + step 3).
 //
-// Two contracts are pinned here, both anchored on the Python reference:
+// Three contracts are pinned here:
 //
 //  1. the WRAPPER envelope — search_codebase without an index answers with
 //     the compact {"ok": false, "error": ...} JSON (mirrors
 //     tests/test_codebase.py::test_search_codebase_tool_returns_structured_error_without_index);
 //  2. the FULL TWO-STEP TURN — evaluator → search_codebase tool call →
 //     final answer — with the event sequence, the tool-call echo, and the
-//     EXACT model-visible tool output bytes on the turn-2 wire.
+//     EXACT model-visible tool output bytes on the turn-2 wire;
+//  3. the EMBEDDINGS-DOWN row of the §9 no-crash matrix — a non-CodebaseError
+//     failure escapes the tool RAW and the loop still terminates (the Go twin
+//     of Python's tool_node catch-all, agent.py:561).
 //
 // The SSE stream and the success envelope below were generated with inline
 // python3 (json.dumps defaults / ensure_ascii=False, indent=2) and pasted in
@@ -215,5 +218,106 @@ func TestEngineSearchCodebaseTwoStepTurn(t *testing.T) {
 	}
 	if got := tool["content"]; got != cbSuccessEnvelope {
 		t.Fatalf("tool output drift (byte parity vs Python json.dumps):\n got: %v\nwant: %s", got, cbSuccessEnvelope)
+	}
+}
+
+// TestEngineSearchCodebaseEmbeddingsDownTurnTerminates pins the last row of
+// the §9 no-crash matrix: when the embeddings endpoint is DOWN, the failure
+// must surface as a readable tool error and the turn must terminate — never a
+// panic, never a retry storm.
+//
+// There is no Python twin for this row (tests/test_codebase.py has no
+// embeddings-down case), so the contract is pinned against the documented
+// Python behaviour instead: the embed failure is NOT a CodebaseError, so it
+// escapes search_codebase's own try/except (agent.py catches only
+// CodebaseError) and lands on tool_node's catch-all (agent.py:561) →
+// "Tool call failed: {exc}", loop survives. Go's mirror: embedQuery
+// propagates the *APIError RAW (see the comment at its call site in
+// codebase.go) and the wrapper's raw branch (agent.go) renders
+// "Tool call failed: " + err.Error(). The literal text is Go-only (recorded,
+// not chased); the pinned contract is the SHAPE — readable error handed to
+// the model as an ordinary tool message, turn ends, endpoint hit exactly once.
+func TestEngineSearchCodebaseEmbeddingsDownTurnTerminates(t *testing.T) {
+	s := newScriptedLLM(t)
+	s.queue("json", e)          // evaluator: model_schema("English language")
+	s.queue("sse", s_cb_search) // model asks for search_codebase (args split across deltas)
+	s.queue("sse", s_text2)     // final answer — the loop MUST reach it
+
+	a := newEngineAgent(t, s)
+
+	// Same valid index as the two-step turn: the embeddings failure must fire
+	// AFTER the index gate, not instead of it.
+	dbDir := filepath.Join(t.TempDir(), "db")
+	dir := filepath.Join(dbDir, "object_detection")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir db: %v", err)
+	}
+	chunks := []codebaseChunk{
+		{Source: strPtr("object-detection/worker.py"), ChunkIndex: intPtr(0), StartIndex: intPtr(0), Snippet: "def top_function(x):"},
+	}
+	vectors := [][]float32{{1, 0, 0}}
+	raw, err := json.Marshal(map[string]any{
+		"format":  "instar.codeindex",
+		"chunks":  chunks,
+		"vectors": vectors,
+	})
+	if err != nil {
+		t.Fatalf("marshal index: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "code_index.json"), raw, 0o644); err != nil {
+		t.Fatalf("write index: %v", err)
+	}
+
+	// The embeddings double is DOWN: newHTTPDouble serves http.Error's
+	// "boom\n" for any status >= 400 (the body argument is ignored there).
+	// The trailing "\n" in http.Error's Fprintln is part of the pinned string
+	// below — an honest byte of Go's error shape, not a typo.
+	embRec, embURL := newHTTPDouble(t, "", 500)
+
+	settings := &Settings{}
+	settings.Codebase.DBDir = dbDir
+	settings.Codebase.Collection = "object_detection"
+	settings.Codebase.EmbeddingModel = "qwen3-embedding:0.6b"
+	settings.LLM.BaseURL = embURL + "/v1"
+	a.Settings = settings
+
+	ev := runEvents(t, a, "how are jobs queued?")
+	// Identical sequence to the happy two-step turn: the tool error is just
+	// another tool message as far as the loop is concerned — no special event,
+	// no panic, turn terminates with the scripted final answer.
+	checkSeq(t, evSeq(ev), []evTriple{
+		{EventStatus, StatusThinking, ""},
+		{EventStatus, StatusSearch, ""},
+		{EventStatus, StatusSearch, ""},
+		{EventStatus, StatusSearch, ""},
+		{EventToken, "", "First "},
+		{EventToken, "", "World!"},
+		{EventDone, "", "First World!"},
+	})
+	if s.callCount != 3 {
+		t.Fatalf("callCount = %d, want exactly 3 (evaluator + two agent turns)", s.callCount)
+	}
+
+	// The embeddings endpoint was contacted exactly once — no retry storm.
+	if embRec.hits != 1 || embRec.method != "POST" || embRec.path != "/v1/embeddings" {
+		t.Fatalf("embeddings request mismatch: hits=%d method=%s path=%s", embRec.hits, embRec.method, embRec.path)
+	}
+
+	// The turn-2 wire: the tool message carries the readable error VERBATIM.
+	// This is the raw branch, NOT the compact {"ok": false} envelope — that
+	// envelope is reserved for *CodebaseError; everything else propagates raw
+	// to the tool_node catch-all mirror, exactly like Python.
+	c2 := s.wire(t, 2)
+	msgs := wireMessages(t, c2)
+	if len(msgs) != 4 {
+		t.Fatalf("turn-2 messages len = %d, want 4 (system+user+assistant+tool)", len(msgs))
+	}
+	tool := msgs[3]
+	if tool["role"] != "tool" || tool["tool_call_id"] != "call_cb1" {
+		t.Fatalf("tool echo = %v (want role=tool, tool_call_id=call_cb1)", tool)
+	}
+	wantToolOut := "Tool call failed: LLM API error: HTTP 500: boom\n"
+	if got := tool["content"]; got != wantToolOut {
+		t.Fatalf("embeddings-down tool output drift:\n got: %q\nwant: %q", got, wantToolOut)
 	}
 }

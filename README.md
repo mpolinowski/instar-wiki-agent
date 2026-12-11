@@ -79,12 +79,15 @@ Every turn drives the same hand-rolled ReAct loop as the Python reference
    - `search_instar_wiki(query, limit)` — Elasticsearch search over the wiki.
    - `scrape_wiki_page(url)` — fetch a `wiki.instar.com` page and return its
      visible text.
-   The Python reference additionally implements **camera device settings**
-   ("investigate → propose → approve → verified apply", fully optional —
-   see below) and **codebase source search** (two-stage RAG over the
-   annotated object-detection code), and the Rust track has both ported
-   (`rust_migration.md`, Phases 8–9); the Go track picks up both next
-   (`go_migration.md`, Phases 8–9).
+   - `search_codebase(query, limit)` + `get_code_context(...)` — two-stage
+     RAG over the annotated object-detection code (stage-1 vector search →
+     stage-2 full-function read; design notes in the Python reference section
+     below).
+   - `investigate_device` + `propose_device_changes` — the camera device
+     settings layer ("investigate → propose → approve → verified apply",
+     fully optional — see below).
+    All six tools are ported: the Rust track first (`rust_migration.md`,
+    Phases 8–9), then the Go track (`go_migration.md`, Phases 8–9 — done).
 3. **Event stream** — the UI consumes a fixed event protocol:
    `status/thinking` first, `status/search` cues, then `token` pieces, and
    **exactly one terminal** last — `done` (whose text is the
@@ -121,11 +124,14 @@ The i18n strings are ported verbatim from the Python reference's UI
 ### Tests
 
 ```bash
-# engine protocol tests (49 top-level), incl. the exact
-# event-sequence conversation tests (scripted Ollama double; no network)
+# core protocol tests (133 top-level Test funcs across core/*_test.go),
+# incl. the exact event-sequence conversation tests (scripted Ollama
+# double; no network) and the two-stage codebase tool pins
 (cd src/instar-wiki-agent-go && go test ./core/... -count=1)
 
-# UI component tests (5), ported 1:1 from tests/test_main.py's scenarios
+# UI component tests (12 vitest tests: 9 in App.test.tsx, 3 in
+# approvalFormat.test.ts; the App tests port tests/test_main.py's
+# 8 scenarios plus the Phase-8 approval-panel cases)
 (cd src/instar-wiki-agent-go/frontend && npm test)
 
 # strict type-check + production bundle
@@ -145,6 +151,18 @@ citation) — not text or speed, because the local model is non-deterministic
 .venv/bin/python tests/ab_parity_go.py     # Python vs Go
 # each takes an optional pair (en | de) — appending a clearly-labelled re-run
 ```
+
+The codebase layer has its own live A/B (two-stage tool output must be
+byte-identical across halves, not merely structural):
+
+```bash
+tests/run_codebase_ab.sh        # Python vs Rust track
+tests/run_codebase_ab_go.sh     # Python vs Go track
+```
+
+Grading extracts the query from `tests/live_codebase_ab.py` and compares
+stage-1 top-k plus the stage-2 top-function block byte-for-byte; the
+transcripts land in `tests/ab_codebase_transcript*.md`.
 
 Every run records both full event streams, both answers and the
 cross-checks in `tests/reference_transcripts/`. The latest A/B numbers

@@ -1553,7 +1553,57 @@ next session resumes from a file, not from memory.*
   honest-baseline story straight. Step 3 (close: report + README + §9
   ticks) is next and is documentation-only.
 
-### Steps 6–7 + Phase 9 Step 1 — remaining scope (verified inventory, 2026-11-16, updated 2026-12-11 — Phase 8 COMPLETE, Phase 9 Steps 1–2 DONE)
+### Step 3 — Close: report + README + §9 ticks + final state ✅ DONE 2026-12-11
+
+- **Delivered**
+  - README: the tools list now names all six tools with the Go track marked
+    done (Rust first, then Go); the test block counts corrected to reality
+    (133 top-level Go Test funcs; 12 vitest tests — 9 `App.test.tsx` +
+    3 `approvalFormat.test.ts`); new section documenting the codebase live
+    A/B (`tests/run_codebase_ab{,_go}.sh`, byte-identical grading contract).
+  - `go_migration.md`: Phase 9 header marked ✅; **every §9 acceptance
+    checklist line ticked with an evidence note** — 15 lines total (10
+    product + 5 Phase-9), zero remaining unticked. The window-close /
+    zombie-goroutine clause is ticked with a mechanism note (run ctx derives
+    from the Wails app ctx, `app.go:65–73`; stream loop aborts on
+    `ctx.Err()`, `llm.go:262`) and an honest caveat that the clause is not
+    headlessly pinned — same precedent as the camera live-check deferral.
+  - `core/agent_codebase_test.go`: +`TestEngineSearchCodebaseEmbeddingsDownTurnTerminates`
+    (+110 lines) — the last unticked §9 no-crash-matrix row. Pins the
+    contract SHAPE: readable error as an ordinary tool message, turn
+    terminates, embeddings endpoint hit exactly once (no retry storm). No
+    Python twin exists for this row; the Go test is the first pin, contract
+    checked against documented Python behaviour (raw exception → tool_node
+    catch-all, agent.py:561 → loop survives).
+  - This report: Step 3 entry, per-step-state bullet, inventory-block
+    header updated, final-state paragraph replacing "where to resume".
+    **Go migration complete: Phases 0–9 all executed and committed.**
+- **Issues / gotchas**
+  - The README's test-count claims were stale twice over: "132 top-level"
+    (now 133 with the embeddings-down test) and "UI component tests (5),
+    ported 1:1 from tests/test_main.py's scenarios" — vitest actually runs
+    12, and `tests/test_main.py` holds 8 scenario functions, so "1:1" was
+    never literally true. Counting must be scoped: a naive grep over
+    `src/instar-wiki-agent-go` returns 1517 `^func Test` matches because of
+    the vendored `wails-2.17.0` tree (excluded from `go test ./...` by the
+    nested go.mod module boundaries at `v2/`, `v3/`, `tools/*/`).
+  - The pinned embeddings-down error string ends in `\n` — that trailing
+    byte is `http.Error`'s Fprintln, an honest byte of Go's error shape,
+    not a typo. Documented in the test header so nobody "fixes" it.
+  - Turn-level status-cue counts differ between A/B halves (nondeterministic
+    27B model) — recorded, never diffed, per the runner's header convention.
+  - §9's packaged-binary line is ticked WITH the documented Phase-7
+    deviation note attached (EN PASS, DOWN PASS, four time-based DE draws,
+    zero structural violations; headless DE A/B proves the structure;
+    re-roll = `tests/smoke_packaged_go.py de`). `smoke_go_2026-11-13.txt`
+    ending in SMOKE VERDICT: FAIL is that recorded deviation, not a new
+    failure.
+- **Time** — one context window; documentation-only step plus one new test.
+- **Difficulty read:** low. Steps 1–2 did the parity and A/B work; Step 3
+  is bookkeeping — but bookkeeping that caught two stale README claims and
+  one unpinned contract row, which is exactly why the close step exists.
+
+### Steps 6–7 + Phase 9 Step 1 — remaining scope (verified inventory, 2026-11-16, updated 2026-12-11 — Phase 8 COMPLETE, Phase 9 COMPLETE — GO MIGRATION FINISHED)
 
 *Not step entries — Steps 6–7 closed green on 2026-12-10 (Steps 2–5 closed
 earlier, see the entries above), and Phase 9 Step 1 closed the same day.
@@ -1648,22 +1698,32 @@ session resumes from a file: what exists, what is missing, where.*
   in llm.go, 10 tests (all four Python error shapes byte-pinned), five green
   gates. Artifact audit corrected the plan's figure: real index is 2474
   chunks / 96 files / 1024-d, not 621 / 35.
+- **Phase 9 Step 2 — Tool wiring + two-step turn + live A/B: DONE
+  2026-12-11 ✅.** See the step entry above: `searchCodebaseTool` +
+  `getCodeContextTool` wrappers (branch-for-branch vs `agent.py:346–378`),
+  `SearchCodebaseSchema`/`GetCodeContextSchema` (byte-exact vs live
+  `convert_to_openai_tool`), 6-tool order pinned, `CodebaseRules` appended
+  LAST in the system prompt (parity prompt check upgraded prefix → FULL
+  equality), exported `CodebaseRow`/`SearchCodebase`/`GetCodeContext`,
+  live A/B PASS (top-k + stage-2 block byte-identical; transcript committed
+  at `tests/ab_codebase_transcript_go.md`), five green gates.
+- **Phase 9 Step 3 — Close: DONE 2026-12-11 ✅.** See the step entry above:
+  README counts corrected (133 Go / 12 vitest) + six-tools list + codebase
+  A/B section, Phase 9 header ✅, all 15 §9 checklist lines ticked with
+  evidence notes, embeddings-down contract pinned as the first Go-side test,
+  gates re-run green. **Phase 9 complete — all Go phases executed,
+  committed. The Go migration is DONE.**
 
-**Where to resume:** Phase 9 Step 2 — tool wiring in `core/agent.go` (plan
-`go_migration.md`, Phase 9 Step 2): add `search_codebase` +
-`get_code_context` to the `runLoop` tools slice (~L393, after ProposeSchema)
-and the dispatch cases (~L547–563), append `CodebaseRules` (config.go:104)
-byte-exact to the prompt, scripted-LLM turn test including
-`test_search_codebase_tool_returns_structured_error_without_index` (Python
-:348–358 invokes with `{"query": "how are jobs queued", "limit": 3}` and
-asserts payload `ok` False + error containing
-"mcp-server-for-code-vector-ingestion"; BOTH CodebaseError paths in
-agent.py return `json.dumps({"ok": False, "error": str(exc)})`), verify
-embed-error surfacing per agent.py (catches ONLY CodebaseError — embed
-failures must escape the wrapper raw, same as Python), plus a live A/B
-transcript (Ollama live at localhost:11434, `qwen3-embedding:0.6b`
-available). Then Step 3 (close: report, README "Codebase search" section
-~L232, §9 checklist ticks).
+**Final state (2026-12-11):** the Go migration is **DONE**. Phases 0–9 all
+executed and committed; every §9 acceptance-checklist line is ticked with an
+evidence note. Two recorded deferrals stand, both deliberate and documented:
+(1) the camera live check — no camera reachable from this box (HTTP 000 /
+curl exit 6–7 against 192.168.2.224); re-run from a network that can reach
+it, no code change needed; (2) the window-close/zombie-goroutine clause —
+mechanism implemented (`app.go:65–73`, `llm.go:262`), not headlessly
+pinned, noted inline on the §9 line. There is nothing left to resume on the
+Go track; this report is the comparison baseline for the Rust migration
+(`rust_migration_report.md`).
 
 Reference facts for Step 2, read not remembered: the real index holds
 **2474 chunks / 96 files / 1024-d vectors** (`db/object_detection/code_index.json`,

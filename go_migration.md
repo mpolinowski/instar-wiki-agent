@@ -409,7 +409,7 @@ bindings expose `StreamQuery` only.
   call site. Pinned by the evaluator wire-body test (top_p must be ABSENT).
 </details>
 
-### Phase 2 — Go core: LLM client (~½–1 day)
+### Phase 2 — Go core: LLM client (~½–1 day) (✅ 2026-11-03)
 5. `core/llm.go`: (a) non-streaming `chat/completions` JSON round-trip
    (evaluator); (b) SSE streaming (agent step): parse `data:` lines, `[DONE]`,
    accumulate `choices[0].delta` including multi-chunk `tool_calls`
@@ -437,7 +437,7 @@ bindings expose `StreamQuery` only.
    object. PLUS `core/llm_live_test.go` live smoke against real
    `qwen3.8:latest` (skip-safe): Complete `"pong"`, Stream 13 text bytes,
    3.85 s. `go build && go vet && go test -count=1 ./core/...` green.
-### Phase 3 — Go core: agent engine + tools (~1–2 days)
+### Phase 3 — Go core: agent engine + tools (~1–2 days) (✅ 2026-11-03)
 7. Port `evaluator_node` → `runEvaluator(query) (language, endpoints)`:
    `set_language`-style tool + `tool_choice:"required"`, exact prompt and enum
    values, **derived-endpoints** rule (§4.4).
@@ -1216,7 +1216,7 @@ the byte-exact prompt clause itself is already proven by
 two-stage codebase turn test is Phase 9). Neither is skipped by oversight —
 both get their Phase-9 tick when those clauses land.
 
-### Phase 9 — Codebase RAG tools (object-detection source search)
+### Phase 9 — Codebase RAG tools (object-detection source search) (✅ 2026-12-11 — all 3 steps done; live A/B byte-identical top-k + top-function; embeddings-down contract pinned)
 
 > **Added 2026-11-02 to match the Rust plan.** Second new Python feature:
 > read-only source search + context over the object-detection code, exposed
@@ -1427,30 +1427,68 @@ Tooling (not Go/npm deps): the bundled `wails` CLI 2.17.0 (repo copy), `gcc`
 
 The Go/Wails app is "done" when, with Ollama running:
 
-- [ ] EN question → English answer, EN wiki endpoints hit; DE question
+- [x] EN question → English answer, EN wiki endpoints hit; DE question
       (e.g. *"Wie konfiguriere ich den INSTAR MQTT Broker?"*) → German answer,
-      DE endpoints hit (verified in the A/B transcript).
-- [ ] Multi-step turns (search → scrape → answer) complete and are cited with
-      URLs that open in the **system** browser.
-- [ ] Token-by-token streaming visible; status cue cycles thinking → searching
-      → thought/complete in the same order as the Streamlit app.
-- [ ] Composer disabled while streaming; one run at a time; window close during
+      DE endpoints hit (verified in the A/B transcript). (Phase 6:
+      `tests/reference_transcripts/ab_go_2026-11-20.txt` — Q(EN) + Q(DE)
+      both sides, `VERDICT: PASS`; the DE answer is German and both sides
+      cite `wiki.instar.com`.)
+- [x] Multi-step turns (search → scrape → answer) complete and are cited with
+      URLs that open in the **system** browser. (A/B transcripts show the
+      search → scrape → answer turns completing; citation URLs open via
+      `wailsruntime.BrowserOpenURL` — `app.go:248`, the Wails system-browser
+      call, never the webview.)
+- [x] Token-by-token streaming visible; status cue cycles thinking → searching
+      → thought/complete in the same order as the Streamlit app. (Order
+      identical on both tracks: `thinking` first, `search` cues before the
+      first token, exactly one terminal last — pinned structurally in every
+      A/B transcript and the frontend's streaming test.)
+- [x] Composer disabled while streaming; one run at a time; window close during
       a run leaves no zombie goroutine and no partial assistant message.
-- [ ] EN/DE interface toggle changes **labels only**.
-- [ ] New chat clears the thread; suggestion pills appear only when the thread
-      is empty and act as one-click prompts.
-- [ ] Ollama error / empty answer handled without a crash or a phantom
-      assistant message (localized, readable state).
-- [ ] Go core tests (mock LLM, stdlib `httptest`) + React component tests
+      (Composer: `disabled={active || hasPendingPlan}` — `App.tsx:410`;
+      one-run-at-a-time: the synchronous `busyRef` double-submit guard
+      (`App.tsx:107/242`). Window close: the run ctx derives from the Wails
+      app ctx (`app.go:65-73`), the stream loop aborts on ctx cancellation
+      (`llm.go:262`), and the error path fabricates no assistant message
+      (frontend test, 1 bubble). The zombie-goroutine clause is by design
+      (Wails runtime behaviour), not headlessly pinned — honest note.)
+- [x] EN/DE interface toggle changes **labels only**. (Frontend test: the
+      toggle switches interface copy to German; the reply language is decided
+      by the evaluator from the question, never from the toggle — README
+      states this explicitly.)
+- [x] New chat clears the thread; suggestion pills appear only when the thread
+      is empty and act as one-click prompts. (Frontend tests: empty state
+      shows the three localized pills; New chat clears the thread, the
+      pending-approval panel and re-locks the composer.)
+- [x] Ollama error / empty answer handled without a crash or a phantom
+      assistant message (localized, readable state). (Frontend error-path
+      test: exactly one bubble (the user's), localized prefix + payload;
+      engine-side typed error events for transport failures and HTTP 500;
+      packaged DOWN smoke reaches `thinking → error` with the unreachable
+      contract text and zero tokens — Phase 7 transcript.)
+- [x] Go core tests (mock LLM, stdlib `httptest`) + React component tests
       (Vitest + fake transport) + one live A/B transcript all green.
-- [ ] `wails build` produces a packaged binary that runs without
+      (133 top-level Go Test funcs, `go test ./core/...` green; vitest
+      12/12; live A/B transcripts committed under
+      `tests/reference_transcripts/` + `tests/ab_codebase_transcript_go.md`.)
+- [x] `wails build` produces a packaged binary that runs without
       Node/Python/Go installed (GTK3 + WebKit2GTK 4.x runtime present).
-- [ ] `README.md` documents build/run/test, including the §5 proxy notes for
-      CN-network machines.
-- [ ] All runtime config comes from `.env` (loaded at startup by
+      (Phase 7: production-flags build (`production,webkit2_41`), `ldd`
+      all-resolved self-contained binary; smoke launches it outside the repo
+      clone in a clean env — EN PASS, DOWN PASS; the DE packaged line is the
+      documented Phase-7 deviation: four time-based draws, zero structural
+      violations, headless DE A/B structurally perfect.)
+- [x] `README.md` documents build/run/test, including the §5 proxy notes for
+      CN-network machines. (README: build/run/test blocks + the GOPROXY
+      `goproxy.cn` note; test counts corrected at this close — 133 Go /
+      12 vitest.)
+- [x] All runtime config comes from `.env` (loaded at startup by
       `core/config.go`), byte-for-byte the same keys/validation/defaults as
       Python's `config.py`; the app starts camera-less when
-      `INSTAR_DEVICE_URL` is unset (never a config error).
+      `INSTAR_DEVICE_URL` is unset (never a config error). (`settings_test.go`
+      — 17 tests: required wiki keys, temperature validation, dotenv parsing
+      + real-env precedence, trailing-slash trim, embedded-credential
+      rejection, `TestDeviceIsOptionalWhenURLIsMissing` = camera-less start.)
 - [x] Camera writes only ever happen through the approval flow: the httptest
       camera shows **zero** `set*` requests before an Approve and exactly
       **one** merged full-field write after; the write is read back and
@@ -1466,22 +1504,48 @@ The Go/Wails app is "done" when, with Ollama running:
       composer + decision buttons while a resume is in flight. (Step 5:
       EN/DE strings pinned; composer lock + in-flight disable covered by the
       frontend test suite, 12/12 green.)
-- [ ] The Go system prompt is **byte-exact** with Python's `_system_prompt`
+- [x] The Go system prompt is **byte-exact** with Python's `_system_prompt`
       for the active feature set (EN and DE differ only in the language line);
       the camera and codebase tool sets carry no device URL, credentials or
-      index paths in a model-visible argument (§4.4).
-- [ ] Codebase two-stage tools wired in the Go ReAct loop: `search_codebase`
+      index paths in a model-visible argument (§4.4). (Phase 9: `parity_test.go`
+      checks FULL equality of the assembled prompt — `BASE + language line +
+      camera rules + command reference + CODEBASE_RULES`, in that order —
+      against live Python output; both codebase schemas pinned byte-exact
+      from Python's `convert_to_openai_tool` (`schema_test.go`): the model
+      sees only `query`/`limit` and `source`/`chunk_index` — no URL,
+      credential or path.)
+- [x] Codebase two-stage tools wired in the Go ReAct loop: `search_codebase`
       (stage 1, vector) + `get_code_context` (stage 2, full block) — both
-      read-only, exact Python argument names + error strings.
-- [ ] Codebase no-crash matrix: missing index / missing chunk / missing file /
+      read-only, exact Python argument names + error strings. (Phase 9: tool
+      order pinned at 6 (`search_instar_wiki, scrape_wiki_page,
+      search_codebase, get_code_context, investigate_device,
+      propose_device_changes`); wrapper branches mirror `agent.py:346-378`
+      — compact error envelope, plain-string no-hits, ensure_ascii=False
+      success envelope; `agent_codebase_test.go` drives the full loop via
+      `scriptedLLM`.)
+- [x] Codebase no-crash matrix: missing index / missing chunk / missing file /
       embeddings-down each yield a readable tool error and the turn
-      terminates — never a panic (mirrors `tests/test_codebase.py`).
-- [ ] Codebase live A/B: the same question through Python (Chroma) and Go
+      terminates — never a panic (mirrors `tests/test_codebase.py`). (Phase 9:
+      missing index → `TestSearchCodebaseReportsAMissingIndex` +
+      `TestAgentSearchCodebaseToolWithoutIndexReturnsStructuredError`;
+      missing chunk → `TestGetCodeContextRejectsUnknownSourceChunk`; missing
+      file → `TestGetCodeContextReportsAMissingSourceFile`; embeddings-down →
+      `TestEngineSearchCodebaseEmbeddingsDownTurnTerminates` — readable error
+      as an ordinary tool message, turn terminates, endpoint hit exactly once,
+      no retry storm.)
+- [x] Codebase live A/B: the same question through Python (Chroma) and Go
       (`code_index.json`) returns the SAME top-k and the SAME full top
-      block, byte-identical, against the same local embeddings.
-- [ ] **Go core tests green** (`go test ./core/...`) with the exact-camera-
+      block, byte-identical, against the same local embeddings. (Phase 9:
+      `tests/ab_codebase_transcript_go.md` — top-k AND top-function
+      byte-identical across halves, stage-2 block 8999 bytes on both sides,
+      same `qwen3-embedding:0.6b` at localhost:11434.)
+- [x] **Go core tests green** (`go test ./core/...`) with the exact-camera-
       rejection suite, the two-stage codebase turn test, and the camera
-      zero-writes-before / single-write-after invariants pinned.
+      zero-writes-before / single-write-after invariants pinned. (Phase 9
+      close: 133 top-level Test funcs, `go test -count=1 ./...` ok, `go vet`
+      clean; camera rejection = `resume_test.go`/`invariants_test.go`,
+      codebase turn test = `agent_codebase_test.go`, invariants =
+      `invariants_test.go` 5× `TestInvariant*`.)
 
 ## Appendix — how this track differs from `rust_migration.md`
 
