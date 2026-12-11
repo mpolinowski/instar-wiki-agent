@@ -18,21 +18,24 @@ func TestPythonParity(t *testing.T) {
 	pyBin := filepath.Join(root, ".venv", "bin", "python")
 
 	exp := map[string]any{
-		"base_prompt":        BaseSystemPrompt,
-		"camera_rules":       CameraSystemRules,
-		"codebase_rules":     CodebaseRules,
-		"evaluator_prompt":   EvaluatorSystemPrompt,
-		"command_reference":  CommandReference(),
-		"phase3_prompt_en":   (&Agent{}).SystemPrompt(LanguageEnglish),
-		"search_schema":      SearchTool{}.Schema(),
-		"scrape_schema":      ScrapeTool{}.Schema(),
-		"investigate_schema": InvestigateSchema(),
-		"propose_schema":     ProposeSchema(),
-		"evaluator_schema":   EvaluatorToolSchema(),
-		"evaluator_failure":  EvaluatorExhaustedMessage,
+		"base_prompt":             BaseSystemPrompt,
+		"camera_rules":            CameraSystemRules,
+		"codebase_rules":          CodebaseRules,
+		"evaluator_prompt":        EvaluatorSystemPrompt,
+		"command_reference":       CommandReference(),
+		"phase3_prompt_en":        (&Agent{}).SystemPrompt(LanguageEnglish),
+		"search_schema":           SearchTool{}.Schema(),
+		"scrape_schema":           ScrapeTool{}.Schema(),
+		"investigate_schema":      InvestigateSchema(),
+		"propose_schema":          ProposeSchema(),
+		"codebase_search_schema":  SearchCodebaseSchema(),
+		"codebase_context_schema": GetCodeContextSchema(),
+		"evaluator_schema":        EvaluatorToolSchema(),
+		"evaluator_failure":       EvaluatorExhaustedMessage,
 		"contract_strings": []string{
 			"Search failed: ",
 			"No wiki pages found for: ",
+			"No code sections found for: ",
 			"Refused: this tool only allows scraping pages from https://wiki.instar.com/",
 			"Scrape failed: ",
 			"... [truncated]",
@@ -130,6 +133,10 @@ if canon(convert_to_openai_tool(a.investigate_device)) != canon(exp["investigate
     fails.append(("investigate_device schema", json.dumps(exp["investigate_schema"], sort_keys=True), json.dumps(convert_to_openai_tool(a.investigate_device), sort_keys=True)))
 if canon(convert_to_openai_tool(a.propose_device_changes)) != canon(exp["propose_schema"]):
     fails.append(("propose_device_changes schema", json.dumps(exp["propose_schema"], sort_keys=True), json.dumps(convert_to_openai_tool(a.propose_device_changes), sort_keys=True)))
+if canon(convert_to_openai_tool(a.search_codebase)) != canon(exp["codebase_search_schema"]):
+    fails.append(("search_codebase schema", json.dumps(exp["codebase_search_schema"], sort_keys=True), json.dumps(convert_to_openai_tool(a.search_codebase), sort_keys=True)))
+if canon(convert_to_openai_tool(a.get_code_context)) != canon(exp["codebase_context_schema"]):
+    fails.append(("get_code_context schema", json.dumps(exp["codebase_context_schema"], sort_keys=True), json.dumps(convert_to_openai_tool(a.get_code_context), sort_keys=True)))
 
 # 4. The evaluator's tool schema: the FULL wire shape of what LangChain
 #    sends (convert_to_openai_tool of the model_schema pydantic model) —
@@ -141,14 +148,15 @@ eval_tool = convert_to_openai_tool(a.model_schema)
 if canon(eval_tool) != canon(exp["evaluator_schema"]):
     fails.append(("evaluator tool schema", json.dumps(exp["evaluator_schema"], sort_keys=True), json.dumps(eval_tool, sort_keys=True)))
 
-# 5. Step-2 prompt invariant: the Go assembly (base + language line + camera
-#    rules + command reference) must be an EXACT prefix of Python's
-#    _system_prompt — only the trailing CODEBASE_RULES segment (Phase 9) may
-#    follow.
+# 5. Prompt invariant (Phase 9, step 2): the Go SystemPrompt assembly must
+#    EQUAL Python's _system_prompt EXACTLY — base + language line + camera
+#    rules + command reference + CODEBASE_RULES, in that order. (Upgraded
+#    from a prefix check: Go's SystemPrompt now carries the codebase rules
+#    too, so the full string must match, not just a prefix.)
 state = {"query": "how do I set up MQTT?", "language": "English language"}
 full = a._system_prompt(state)
-if not full.startswith(exp["phase3_prompt_en"]):
-    fails.append(("phase-3 system prompt prefix", repr(exp["phase3_prompt_en"])[:400], repr(full)[:400]))
+if full != exp["phase3_prompt_en"]:
+    fails.append(("system prompt full equality", repr(exp["phase3_prompt_en"])[:400], repr(full)[:400]))
 
 # 6. The evaluator's last-resort failure message: concatenate the string
 #    literals of the raise RuntimeError(...) in evaluator_node's source.
@@ -170,10 +178,10 @@ def src_of(f):
     except TypeError:
         return inspect.getsource(f.func)
 
-tool_source = src_of(a.make_search_tool) + src_of(a.scrape_wiki_page) + src_of(a.tool_node) + src_of(a.propose_device_changes)
+tool_source = src_of(a.make_search_tool) + src_of(a.scrape_wiki_page) + src_of(a.tool_node) + src_of(a.propose_device_changes) + src_of(a.search_codebase) + src_of(a.get_code_context)
 for s in exp["contract_strings"]:
     if s not in tool_source:
-        fails.append(("contract string", repr(s), "not found in make_search_tool/scrape_wiki_page/tool_node/propose_device_changes source"))
+        fails.append(("contract string", repr(s), "not found in make_search_tool/scrape_wiki_page/tool_node/propose_device_changes/search_codebase/get_code_context source"))
 
 if fails:
     for name, go, py in fails:

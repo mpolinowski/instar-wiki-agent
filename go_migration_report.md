@@ -1478,7 +1478,82 @@ next session resumes from a file, not from memory.*
   registration, the `CodebaseRules` prompt append, and the scripted-LLM turn
   test.
 
-### Steps 6–7 + Phase 9 Step 1 — remaining scope (verified inventory, 2026-11-16, updated 2026-12-10 — Phase 8 COMPLETE, Phase 9 Step 1 DONE)
+### Step 2 — Tool wiring + two-step turn + live A/B ✅ DONE 2026-12-11
+
+- **Delivered**
+  - `core/agent.go`: the two agent wrappers, branch-for-branch against
+    `agent.py:346–378` — `searchCodebaseTool` (query required; limit
+    defaults 5 via float64/int decode switch; `Settings == nil` guard →
+    `"Tool call failed: codebase tools are unavailable (no settings)"`;
+    `*CodebaseError` → compact `{"ok": false, "error": ...}` via
+    `dumpsCompact`; no hits → PLAIN STRING `"No code sections found for:
+    {query}"`, not JSON; hits → `{"ok": true, "results": [...]}` through
+    the exported `codebaseSearchEnvelope` struct + `dumpsLikePython`) and
+    `getCodeContextTool` (source required; chunk_index defaults 0; success
+    returns the text AS-IS; only `*CodebaseError` becomes the envelope).
+    Non-CodebaseError errors propagate raw to `"Tool call failed: {exc}"`,
+    exactly like Python catching only `CodebaseError`.
+  - `SearchCodebaseSchema()` / `GetCodeContextSchema()` — generated
+    byte-exact from the live `.venv` via `convert_to_openai_tool`, saved at
+    `/tmp/opencode/schema_{search,context}.json`, canon-compared in
+    `parity_test.go`.
+  - Tool order pinned at 6 with the codebase pair BETWEEN scrape and
+    investigate (Python's `_tools_for` order); `engine_test.go` asserts
+    indices 0–5 by name.
+  - System prompt: `CodebaseRules` appended LAST
+    (`BASE + language line + camera rules + command reference + codebase
+    rules`); the parity prompt invariant upgraded from prefix check to FULL
+    equality against live Python's `_system_prompt`.
+  - `dispatch` signature gained `ctx` (the embedding needs it); both new
+    cases route to the wrappers and return nil `*PendingPlan` — the engine
+    fold was already right from Phase 8, as Step 1's difficulty note predicted.
+  - Public surface renamed to mirror Python/Rust: `CodebaseRow`,
+    `SearchCodebase`, `GetCodeContext` (word-boundary sed; test call sites
+    followed mechanically).
+  - Live A/B: `cmd/codebase_ab/main.go` (GO_ blocks, fresh `LoadSettings`,
+    exit-code grading, argv query override) + `tests/run_codebase_ab_go.sh`
+    (Go twin of `run_codebase_ab.sh`; the query is extracted from
+    `tests/live_codebase_ab.py`, so all halves pin the same question by
+    construction) → **LIVE_AB_PARITY: PASS**; transcript committed at
+    `tests/ab_codebase_transcript_go.md`.
+  - New tests: `core/agent_codebase_test.go` (no-index structured error;
+    two-step turn through the full engine with a local embedding double and
+    scripted LLM), parity_test.go extended (2 schemas + contract string +
+    full-equality prompt check), engine_test.go re-pinned (4→6 tools).
+- **Issues / gotchas**
+  - **The first live A/B run showed a stage-2 "mismatch" — it was my own
+    driver.** Python's `print(top_fn)` appends a trailing newline; the Go
+    driver's `fmt.Print` did not, so the `GO_TOPFN_END` marker glued onto
+    the block's last line and the awk extractor swallowed everything after
+    it. Fixed with `fmt.Println`; re-run: top-k AND top-fn byte-identical.
+    Lesson: the extraction markers are part of the A/B contract — print
+    semantics must match across halves, or the diff lies.
+  - **Stale baseline figure.** The November transcript recorded an
+    8343-byte stage-2 block; the asset snapshot changed outside git
+    (8343→8999) — `assets/object-detection/start_watchdog.py` shows no git
+    history/status output, so it is not a repo change to chase. The Go twin
+    transcript records the current figures honestly.
+  - **Turn-level status-cue counts differ** (PY 9 vs GO 8 search calls) —
+    nondeterministic model behavior; turns are recorded, never diffed, per
+    the runner's header convention.
+  - Serializer trap avoided by reading first: `jsonObject` renders its
+    unexported fields as `{}` under Go's encoder, so the success envelope
+    needed an exported struct (`codebaseSearchEnvelope`).
+  - Missing-arg convention documented in-code: `"Tool call failed: missing
+    'query'/'source' argument"` instead of Python's pydantic ValidationError
+    body — same pattern as `investigateDevice`'s missing `command_id`.
+- **Time** — one context window; no reliable per-session clock kept. Bulk
+  went into pinning ground truth (wrapper branches, schema generation, tool
+  order, prompt assembly order) before writing code — same pattern as
+  Steps 4–6.
+- **Difficulty read:** low-medium. The engine fold, dispatch plumbing, and
+  settings binding already carried the shape of a tool call from Phase 8, so
+  the production code was mostly registration; the real work was the A/B
+  extraction artifact (a self-inflicted "parity" failure) and keeping the
+  honest-baseline story straight. Step 3 (close: report + README + §9
+  ticks) is next and is documentation-only.
+
+### Steps 6–7 + Phase 9 Step 1 — remaining scope (verified inventory, 2026-11-16, updated 2026-12-11 — Phase 8 COMPLETE, Phase 9 Steps 1–2 DONE)
 
 *Not step entries — Steps 6–7 closed green on 2026-12-10 (Steps 2–5 closed
 earlier, see the entries above), and Phase 9 Step 1 closed the same day.
@@ -1558,6 +1633,15 @@ session resumes from a file: what exists, what is missing, where.*
   criterion. §9 Phase 8 lines ticked (three fully-evidenced lines; two
   compound lines with Phase-9 clauses left unticked on purpose — reasoning
   in the plan's Step-7 Gate paragraph). Phase 8 header marked ✅.
+- **Phase 9 Step 2 — Tool wiring + two-step turn + live A/B: DONE
+  2026-12-11 ✅.** See the step entry above: `searchCodebaseTool` +
+  `getCodeContextTool` wrappers (branch-for-branch vs `agent.py:346–378`),
+  `SearchCodebaseSchema`/`GetCodeContextSchema` (byte-exact vs live
+  `convert_to_openai_tool`), 6-tool order pinned, `CodebaseRules` appended
+  LAST in the system prompt (parity prompt check upgraded prefix → FULL
+  equality), exported `CodebaseRow`/`SearchCodebase`/`GetCodeContext`,
+  live A/B PASS (top-k + stage-2 block byte-identical; transcript committed
+  at `tests/ab_codebase_transcript_go.md`), five green gates.
 - **Phase 9 Step 1 — `core/codebase.go` RAG layer: DONE 2026-12-10 ✅.**
   See the step entry above: `searchCodebase` / `loadCodeIndex` / `embedQuery`
   / `cosine32` / `getCodeContext` + `CodebaseConfig` env wiring + `Embed`
@@ -1591,4 +1675,9 @@ correction noted in the Phase 9 Step 1 gate paragraph); embeddings via
 SQLite/HNSW/Chroma; `scripts/build_code_db.py` stays Python-only,
 deliberately not ported. Phase 8 is COMPLETE (live camera check stands as a
 recorded deferral — re-run it from a network that can reach 192.168.2.224
-whenever one is available; no code change needed).
+whenever one is available; no code change needed). Phase 9 Step 2 baseline
+fact: the live A/B stage-2 block is now **8999 bytes** on both halves (the
+November transcript's 8343 predates an out-of-git asset snapshot change);
+the A/B query of record is `"how are object detection events queued and
+processed by the worker"`, extracted from `tests/live_codebase_ab.py` by
+`tests/run_codebase_ab_go.sh`.

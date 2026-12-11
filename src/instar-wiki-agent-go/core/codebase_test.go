@@ -134,7 +134,7 @@ func TestGetCodeContextReadsTheEnclosingFunction(t *testing.T) {
 		Snippet:      "def top_function(x):",
 	}})
 
-	ctx, err := getCodeContext(env.settings, worker, 3)
+	ctx, err := GetCodeContext(env.settings, worker, 3)
 	if err != nil {
 		t.Fatalf("expected context, got error: %v", err)
 	}
@@ -169,7 +169,7 @@ func TestGetCodeContextFallsBackToTheLocalAssetsTree(t *testing.T) {
 		Snippet:      "def add(self, item):",
 	}})
 
-	ctx, err := getCodeContext(env.settings, worker, 7)
+	ctx, err := GetCodeContext(env.settings, worker, 7)
 	if err != nil {
 		t.Fatalf("expected context via assets fallback, got error: %v", err)
 	}
@@ -196,7 +196,7 @@ func TestGetCodeContextReportsAMissingSourceFile(t *testing.T) {
 		Snippet:      "",
 	}})
 
-	_, err := getCodeContext(env.settings, source, 0)
+	_, err := GetCodeContext(env.settings, source, 0)
 	if err == nil {
 		t.Fatalf("expected CodebaseError for an unresolvable source")
 	}
@@ -235,7 +235,7 @@ func TestGetCodeContextWindowFallbackForModuleLevelOffset(t *testing.T) {
 		Snippet:      "CONSTANT = 42",
 	}})
 
-	ctx, err := getCodeContext(env.settings, worker, 1)
+	ctx, err := GetCodeContext(env.settings, worker, 1)
 	if err != nil {
 		t.Fatalf("expected context, got error: %v", err)
 	}
@@ -254,7 +254,7 @@ func TestGetCodeContextRejectsUnknownSourceChunk(t *testing.T) {
 	env := newCodebaseTestEnv(t)
 	writeCodeIndex(t, env, []codebaseChunk{}) // index with nothing to match
 
-	_, err := getCodeContext(env.settings, "object-detection/ghost.py", 0)
+	_, err := GetCodeContext(env.settings, "object-detection/ghost.py", 0)
 	if err == nil {
 		t.Fatalf("expected CodebaseError for unknown source/chunk")
 	}
@@ -286,7 +286,7 @@ func TestGetCodeContextTreatsChunkZeroOffsetAsRealOffset(t *testing.T) {
 		Snippet:      "",
 	}})
 
-	ctx, err := getCodeContext(env.settings, worker, 0)
+	ctx, err := GetCodeContext(env.settings, worker, 0)
 	if err != nil {
 		t.Fatalf("expected context, got error: %v", err)
 	}
@@ -317,7 +317,7 @@ func TestGetCodeContextModuleHeaderWhenOffsetMissing(t *testing.T) {
 		Snippet:      "",
 	}})
 
-	ctx, err := getCodeContext(env.settings, worker, 2)
+	ctx, err := GetCodeContext(env.settings, worker, 2)
 	if err != nil {
 		t.Fatalf("expected context, got error: %v", err)
 	}
@@ -349,7 +349,7 @@ func TestSearchCodebaseReportsAMissingIndex(t *testing.T) {
 	settings.Codebase.EmbeddingModel = "qwen3-embedding:0.6b" // mirrors Python's _fake_settings
 	settings.LLM.BaseURL = ""                                 // must never be contacted: the index gate fires first
 
-	_, err := searchCodebase(context.Background(), settings, "what is the entry point", 3)
+	_, err := SearchCodebase(context.Background(), settings, "what is the entry point", 3)
 	if err == nil {
 		t.Fatalf("expected CodebaseError for missing index")
 	}
@@ -370,7 +370,7 @@ func TestSearchCodebaseRejectsBadLimit(t *testing.T) {
 	settings.Codebase.DBDir = filepath.Join(t.TempDir(), "does-not-matter")
 
 	for _, bad := range []int{0, -3} {
-		_, err := searchCodebase(context.Background(), settings, "query", bad)
+		_, err := SearchCodebase(context.Background(), settings, "query", bad)
 		if err == nil {
 			t.Fatalf("expected CodebaseError for limit %d", bad)
 		}
@@ -427,7 +427,7 @@ func TestSearchCodebaseRanksByCosineSimilarity(t *testing.T) {
 	// EmbeddingBaseURL stays empty: embedQuery must fall back to LLM.BaseURL.
 	settings.LLM.BaseURL = srvURL + "/v1"
 
-	hits, err := searchCodebase(context.Background(), settings, "anything", 2)
+	hits, err := SearchCodebase(context.Background(), settings, "anything", 2)
 	if err != nil {
 		t.Fatalf("search failed: %v", err)
 	}

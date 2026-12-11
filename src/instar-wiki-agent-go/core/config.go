@@ -99,8 +99,8 @@ range for every field. Only values inside these ranges are accepted.
 `
 
 // CodebaseRules (Phase 9) — likewise byte-exact, leading newline included.
-// The Phase 8 engine does not include this segment yet: it names tools the
-// loop does not dispatch, so it is appended only when those tools land.
+// Appended LAST in the agent system prompt (see agent.go SystemPrompt),
+// matching Python's _system_prompt assembly order.
 const CodebaseRules = `
 CODEBASE SEARCH (object-detection source code)
 You can also inspect the annotated object-detection source code that ships

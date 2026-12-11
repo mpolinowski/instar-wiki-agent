@@ -52,20 +52,19 @@ func floatPtr(v float64) *float64 { return &v }
 // (parity with _system_prompt):
 //
 //	BASE + " Always answer in {language}.\n"
-//	   + CAMERA_SYSTEM_RULES + "\n"        (Phase 8, step 2 — the camera
-//	                                       rules + allowed-commands list)
-//	   + CODEBASE_RULES                    (Phase 9, when those tools land)
+//	   + CAMERA_SYSTEM_RULES + "\n"        (the camera rules + allowed-commands list)
+//	   + CODEBASE_RULES                    (the codebase RAG tool rules)
 //
-// No settings are consulted — the camera segment is static text, so a
-// zero-value Agent still assembles the correct Phase 8 prompt.
-// parity_test.go pins this byte-exact against the live Python reference.
+// No settings are consulted — every segment is static text, so a zero-value
+// Agent still assembles the correct prompt. parity_test.go pins this
+// byte-exact against the live Python reference.
 func (a *Agent) SystemPrompt(language string) string {
 	lang := "English"
 	if language == LanguageGerman {
 		lang = "German"
 	}
 	return BaseSystemPrompt + " Always answer in " + lang + ".\n" +
-		CameraSystemRules + "\n" + CommandReference()
+		CameraSystemRules + "\n" + CommandReference() + CodebaseRules
 }
 
 // investigateDevice — read-only camera inspection (parity:
@@ -262,6 +261,175 @@ func sortedInvestigateGroups(body string) []any {
 	return groups
 }
 
+// searchCodebaseTool — the agent wrapper around codebase.SearchCodebase
+// (parity: agent.py's search_codebase). Branch contract, pinned against the
+// live Python reference:
+//   - CodebaseError  -> json.dumps defaults (ensure_ascii=TRUE) envelope
+//     {"ok": false, "error": ...};
+//   - no hits         -> PLAIN STRING "No code sections found for: {query}"
+//     (not JSON — Python returns the f-string as-is);
+//   - hits            -> json.dumps({"ok": true, "results": hits},
+//     ensure_ascii=False, indent=2) via dumpsLikePython (which needs the
+//     codebaseSearchEnvelope struct — jsonObject's unexported fields
+//     render as {} under Go's encoder).
+//
+// Anything that is NOT a CodebaseError (e.g. an embedding transport failure)
+// propagates to tool_node's catch-all as "Tool call failed: {exc}", exactly
+// like Python catching only codebase.CodebaseError here.
+//
+// Documented deviation: a missing 'query' argument returns the
+// spec-approved text "Tool call failed: missing 'query' argument" instead
+// of Python's pydantic ValidationError body (same pattern as
+// investigateDevice's missing command_id).
+// codebaseSearchEnvelope is the model-visible success payload of
+// search_codebase: Python's json.dumps({"ok": True, "results": hits},
+// ensure_ascii=False, indent=2). It is an EXPORTED struct because
+// dumpsLikePython renders through Go's encoding/json, which ignores
+// unexported fields — a jsonObject envelope would render as "[{}, {}]".
+// Field order (ok, results) and CodebaseRow's tag order reproduce Python's
+// dict insertion order.
+type codebaseSearchEnvelope struct {
+	Ok      bool          `json:"ok"`
+	Results []CodebaseRow `json:"results"`
+}
+
+func (a *Agent) searchCodebaseTool(ctx context.Context, args map[string]any) string {
+	query, isString := args["query"].(string)
+	if !isString {
+		return "Tool call failed: missing 'query' argument"
+	}
+	limit := 5
+	switch v := args["limit"].(type) {
+	case float64: // the JSON wire path (decodeToolArgs) always yields float64
+		limit = int(v)
+	case int: // defensive: in-Go callers may build arg maps with int literals
+		limit = v
+	}
+	if a.Settings == nil {
+		// Defensive only: production always binds Settings (app.go,
+		// cmd/console, cmd/ab_parity), so this branch is unreachable there.
+		return "Tool call failed: codebase tools are unavailable (no settings)"
+	}
+	hits, err := SearchCodebase(ctx, a.Settings, query, limit)
+	if err != nil {
+		if codebaseErr, ok := err.(*CodebaseError); ok {
+			return dumpsCompact(jsonObject{
+				{key: "ok", val: false},
+				{key: "error", val: codebaseErr.Error()},
+			}, true)
+		}
+		return "Tool call failed: " + err.Error()
+	}
+	if len(hits) == 0 {
+		return "No code sections found for: " + query
+	}
+	out, encErr := dumpsLikePython(codebaseSearchEnvelope{Ok: true, Results: hits})
+	if encErr != nil {
+		return "Tool call failed: " + encErr.Error()
+	}
+	return out
+}
+
+// getCodeContextTool — the agent wrapper around codebase.GetCodeContext
+// (parity: agent.py's get_code_context). The success branch returns the
+// context text AS-IS (no envelope — Python returns the string verbatim);
+// only a CodebaseError becomes the compact {"ok": false, "error": ...}
+// envelope (json.dumps defaults). Other errors propagate raw, like Python.
+//
+// Documented deviation: a missing 'source' argument returns
+// "Tool call failed: missing 'source' argument" (the spec-approved
+// missing-arg pattern) instead of Python's pydantic ValidationError body.
+func (a *Agent) getCodeContextTool(args map[string]any) string {
+	source, isString := args["source"].(string)
+	if !isString {
+		return "Tool call failed: missing 'source' argument"
+	}
+	chunkIndex := 0
+	switch v := args["chunk_index"].(type) {
+	case float64: // the JSON wire path (decodeToolArgs) always yields float64
+		chunkIndex = int(v)
+	case int: // defensive: in-Go callers may build arg maps with int literals
+		chunkIndex = v
+	}
+	if a.Settings == nil {
+		// Defensive only — see searchCodebaseTool.
+		return "Tool call failed: codebase tools are unavailable (no settings)"
+	}
+	text, err := GetCodeContext(a.Settings, source, chunkIndex)
+	if err != nil {
+		if codebaseErr, ok := err.(*CodebaseError); ok {
+			return dumpsCompact(jsonObject{
+				{key: "ok", val: false},
+				{key: "error", val: codebaseErr.Error()},
+			}, true)
+		}
+		return "Tool call failed: " + err.Error()
+	}
+	return text
+}
+
+// SearchCodebaseSchema — the model-visible schema, byte-exact with the
+// Python @tool search_codebase (converted via langchain_core's
+// convert_to_openai_tool, verified in the live .venv).
+func SearchCodebaseSchema() map[string]any {
+	return map[string]any{
+		"type": "function",
+		"function": map[string]any{
+			"name": "search_codebase",
+			"description": "Search the annotated object-detection source code by meaning (stage 1).\n" +
+				"\n" +
+				"Takes a natural-language or keyword question about the code and returns\n" +
+				"the top matching code sections, each with: source (file path),\n" +
+				"chunk_index, and a short snippet. If you need the full implementation,\n" +
+				"call get_code_context with the same source + chunk_index (stage 2).",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"query": map[string]any{
+						"type": "string",
+					},
+					"limit": map[string]any{
+						"type":    "integer",
+						"default": 5,
+					},
+				},
+				"required": []string{"query"},
+			},
+		},
+	}
+}
+
+// GetCodeContextSchema — the model-visible schema, byte-exact with the
+// Python @tool get_code_context (converted via langchain_core's
+// convert_to_openai_tool, verified in the live .venv).
+func GetCodeContextSchema() map[string]any {
+	return map[string]any{
+		"type": "function",
+		"function": map[string]any{
+			"name": "get_code_context",
+			"description": "Read the FULL code behind one search_codebase result (stage 2).\n" +
+				"\n" +
+				"Returns the complete function/class enclosing the matched chunk (or a\n" +
+				"character window when the chunk is not inside a def), instead of only\n" +
+				"the short snippet. Pass back the source + chunk_index exactly as\n" +
+				"search_codebase returned them.",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"source": map[string]any{
+						"type": "string",
+					},
+					"chunk_index": map[string]any{
+						"type":    "integer",
+						"default": 0,
+					},
+				},
+				"required": []string{"source"},
+			},
+		},
+	}
+}
+
 // InvestigateSchema — the model-visible schema, byte-exact with the
 // Python @tool (converted via langchain_core's convert_to_openai_tool,
 // verified in the live .venv).
@@ -376,7 +544,8 @@ func (a *Agent) RunStream(ctx context.Context, query string, emit func(AgentEven
 // model never re-decides the language mid-conversation). Pair resolves the
 // wiki endpoints (parity: evaluator_node binds them once per language);
 // the tool ORDER must match Python's _tools_for for the tools this build
-// implements: search, scrape, investigate_device, propose_device_changes.
+// implements: search, scrape, search_codebase, get_code_context,
+// investigate_device, propose_device_changes.
 //
 // The loop is parity with route_after_agent: tool_calls on the last
 // AIMessage ⇒ tool step; otherwise END, where a pending plan takes the
@@ -393,6 +562,8 @@ func (a *Agent) runLoop(ctx context.Context, pair string, seed []Message, emit f
 	tools := []map[string]any{
 		search.Schema(),
 		a.Scrape.Schema(),
+		SearchCodebaseSchema(),
+		GetCodeContextSchema(),
 		InvestigateSchema(),
 		ProposeSchema(),
 	}
@@ -431,7 +602,7 @@ func (a *Agent) runLoop(ctx context.Context, pair string, seed []Message, emit f
 			// tool_node: the ToolMessage is the model's view (Python folds
 			// the plan into graph state separately — invisible to the model
 			// beyond the payload text it does see).
-			out, plan := a.dispatch(search, call.Function.Name, call.Function.Arguments)
+			out, plan := a.dispatch(ctx, search, call.Function.Name, call.Function.Arguments)
 			if plan != nil {
 				activePlan = plan // last VALID propose of the turn wins
 			}
@@ -538,7 +709,7 @@ func (a *Agent) streamTurn(ctx context.Context, messages []Message, tools []map[
 //   - "Tool not found: {name}" — unknown name, loop keeps going
 //   - "Tool call failed: {exc}" — a tool-level failure handed back to the
 //     model instead of crashing the turn
-func (a *Agent) dispatch(search SearchTool, name, argsRaw string) (string, *PendingPlan) {
+func (a *Agent) dispatch(ctx context.Context, search SearchTool, name, argsRaw string) (string, *PendingPlan) {
 	args, err := decodeToolArgs(argsRaw)
 	if err != nil {
 		return "Tool call failed: " + err.Error(), nil
@@ -556,6 +727,10 @@ func (a *Agent) dispatch(search SearchTool, name, argsRaw string) (string, *Pend
 			return "Tool call failed: " + runErr.Error(), nil
 		}
 		return out, nil
+	case "search_codebase":
+		return a.searchCodebaseTool(ctx, args), nil
+	case "get_code_context":
+		return a.getCodeContextTool(args), nil
 	case "investigate_device":
 		// All failure modes are DATA (json payload with ok: false), so
 		// there is no error channel here — exactly like Python's tool.

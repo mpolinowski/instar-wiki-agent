@@ -1305,6 +1305,39 @@ the report's Step-1 entry.
 *Exit criteria:* suite green + A/B transcript saved → plan ✅ + report entry
 + commit.
 
+Gate (2026-12-11, re-run at close, not assumed): `go vet ./...` clean;
+`go test -count=1 ./...` — `core` ok (8.19 s), incl. the 2 new
+`core/agent_codebase_test.go` tests (no-index structured error; two-step
+turn through the full engine) and the re-pinned `engine_test.go` wire
+asserts (6 tools, indices 0–5, codebase tools BETWEEN scrape and
+investigate, matching Python's `_tools_for`); `uv run pytest tests/ -q`
+102 passed, 1 skipped (Python untouched this step); frontend vitest 12/12
+(zero frontend files changed this step); `~/go/bin/wails build` green —
+binary rebuilt (11,125,984 bytes). Live A/B: `tests/run_codebase_ab_go.sh`
+→ **LIVE_AB_PARITY: PASS** — top-k identical on both halves
+(`start_watchdog.py#6, start_watchdog.py#1, run_od_model_server.py#8,
+start_watchdog.py#0, cloud_pipeline/_detector.py#0`) and the stage-2 block
+byte-identical (8999 bytes each); transcript committed at
+`tests/ab_codebase_transcript_go.md`. Turn-level status-cue counts differ
+(PY 9 vs GO 8 search calls) — nondeterministic model behavior, recorded not
+diffed, per the runner's header convention. Two honest notes: (1) the first
+A/B run reported a stage-2 "mismatch" that turned out to be a DRIVER
+extraction artifact — Python's `print(top_fn)` appends a trailing newline,
+the Go driver's `fmt.Print` did not, so the `GO_TOPFN_END` marker glued to
+the block's last line and the awk extractor swallowed everything after it;
+fixed with `fmt.Println`, re-run green. (2) The November transcript's
+8343-byte stage-2 block is stale — the asset snapshot changed outside git
+(8343→8999); the Go twin transcript records the current figures. Public
+surface renamed this step to mirror Python/Rust: `CodebaseRow`,
+`SearchCodebase`, `GetCodeContext` exported (word-boundary sed; the
+wrapper methods `searchCodebaseTool`/`getCodeContextTool` stay unexported,
+matching the wiki tools' private wrappers). Parity check upgraded: the
+prompt invariant in `parity_test.go` went from prefix to FULL equality
+(`BASE + language line + camera rules + command reference + CODEBASE_RULES`,
+in that order) against live Python's `_system_prompt`; both codebase schemas
+are byte-compared against `convert_to_openai_tool` output from the live
+`.venv`.
+
 #### Step 3 — Close: report + docs + gate
 
 Finish the Phase 9 sections of `go_migration_report.md` (issues + time per

@@ -95,11 +95,11 @@ type codebaseIndexFile struct {
 	Vectors [][]float32     `json:"vectors"`
 }
 
-// codebaseRow — a search hit: {source, chunk_index, start_index, snippet} in
+// CodebaseRow — a search hit: {source, chunk_index, start_index, snippet} in
 // Python's key order. Deliberately NOT the wiki searchHit shape — no score
 // field. The Step 2 agent wrapper owns the success envelope
 // (json.dumps({"ok": true, "results": hits}, ensure_ascii=False, indent=2)).
-type codebaseRow struct {
+type CodebaseRow struct {
 	Source     string `json:"source"`
 	ChunkIndex int    `json:"chunk_index"`
 	StartIndex *int   `json:"start_index"`
@@ -180,7 +180,7 @@ func pyJoin(base, source string) string {
 // Stage 1: search (embedding + cosine ranking over the JSON index)
 // ---------------------------------------------------------------------------
 
-// searchCodebase runs the two-stage lookup's first half: embed the query
+// SearchCodebase runs the two-stage lookup's first half: embed the query
 // against the configured embeddings endpoint, rank the stored chunk vectors
 // by cosine similarity (ties keep file order, like Python's stable sort),
 // and return the top-`limit` rows. Returns the rows themselves — the agent
@@ -191,7 +191,7 @@ func pyJoin(base, source string) string {
 // before any index access; then the index loads (shape-1 error if missing);
 // then the query embeds (Python's Chroma embeds the query even for an empty
 // collection, so the embed happens before the empty check); then ranking.
-func searchCodebase(ctx context.Context, settings *Settings, query string, limit int) ([]codebaseRow, error) {
+func SearchCodebase(ctx context.Context, settings *Settings, query string, limit int) ([]CodebaseRow, error) {
 	if limit < 1 {
 		// shape 2 (codebase.py search_code): the argument gate fires before
 		// any index access, so a missing index with limit=0 still reports
@@ -236,10 +236,10 @@ func searchCodebase(ctx context.Context, settings *Settings, query string, limit
 	if n > len(candidates) {
 		n = len(candidates)
 	}
-	rows := make([]codebaseRow, 0, n)
+	rows := make([]CodebaseRow, 0, n)
 	for _, c := range candidates[:n] {
 		ch := idx.Chunks[c.i]
-		row := codebaseRow{Snippet: ch.Snippet} // stored verbatim; never re-trim
+		row := CodebaseRow{Snippet: ch.Snippet} // stored verbatim; never re-trim
 		if ch.Source != nil {
 			row.Source = *ch.Source // Python's meta.get("source", "?")
 		} else {
@@ -372,7 +372,7 @@ func cosine32(query, stored []float32) float32 {
 // Stage 2: get_code_context (resolve a chunk back to on-disk code)
 // ---------------------------------------------------------------------------
 
-// getCodeContext resolves a source/chunk_index pair to readable code and
+// GetCodeContext resolves a source/chunk_index pair to readable code and
 // returns the assembled context string. Mirrors codebase.py
 // get_code_context + _resolve_hit_settings: resolve the file (stored
 // absolute_path first when it is a file, then assets_dir/source, else shape
@@ -390,7 +390,7 @@ func cosine32(query, stored []float32) float32 {
 //
 // The span/window branches share the body cap (text[:12000] + "\n# ...
 // [truncated]"); the offset-missing branch does not.
-func getCodeContext(settings *Settings, source string, chunkIndex int) (string, error) {
+func GetCodeContext(settings *Settings, source string, chunkIndex int) (string, error) {
 	idx, err := loadCodeIndex(settings)
 	if err != nil {
 		return "", err
