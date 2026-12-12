@@ -10,6 +10,12 @@ The agent module requires the full environment (camera, wiki EN/DE, LLM); the
 ``os.environ.setdefault`` block below keeps the suite runnable from a bare
 clone without a ``.env``. Real environment values (or a ``.env``) always win.
 
+The setdefault block must come AFTER loading the project ``.env``; otherwise
+the fallbacks below would clobber the real configuration and the live camera
+test could never see the device (load_dotenv never overrides pre-set values).
+Importing the config module is enough to trigger that load — importing the
+agent module here would build ``Settings`` eagerly and break bare-clone runs.
+
 Run with pytest::
 
     .venv/bin/python -m pytest tests/test_camera.py -q
@@ -18,6 +24,11 @@ Run with pytest::
 from __future__ import annotations
 
 import os
+
+# Load the project .env FIRST, so the setdefault fallbacks below only fill in
+# what a real .env does not provide (see the docstring above). Importing the
+# config module triggers load_dotenv without eagerly building Settings.
+import instar_wiki_agent.config  # noqa: F401,E402  (side effect: load_dotenv)
 
 # --- required configuration (setdefault: never clobbers a real value) -------
 os.environ.setdefault("INSTAR_DEVICE_URL", "http://127.0.0.1:9")

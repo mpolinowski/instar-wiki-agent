@@ -1376,6 +1376,28 @@ next session resumes from a file, not from memory.*
   artifact read-only, embed the query via Ollama, hand-rolled cosine rank,
   enclosing-span context) — no SQLite/HNSW/Chroma on the Go side.
 
+**UPDATE 2026-12-12 — live camera check CLOSED, deferral retired.** The camera
+became reachable from this box (the deferral above stands as history). New
+state-independent driver `src/instar-wiki-agent-go/cmd/live_camera/main.go`:
+reads BEFORE, model proposes, approve via `Agent.Resume`, read-back must show
+the value actually moved (exit 5 = net-zero, the Rust `live_camera_flow.rs`
+false-positive trap is structurally impossible here), driver-built revert
+restores the original state, then a fresh plan is rejected and the camera
+state is diffed before/after. Run against `http://192.168.2.224/` (admin),
+LLM `qwen3.8:latest`: **exit 0, `LIVE_CHECK_OK`** — approve moved
+`enable[1]` 1→0, revert restored 0 differing lines, reject left all 82 state
+lines identical; camera left exactly as found. Evidence:
+`tests/live_camera_transcript_go.md`. One in-driver design fix was needed
+(first run: the reject-path query asked for the inverse of an already-satisfied
+state, so the model correctly proposed nothing — exit 6; fixed by reusing the
+approve-path query, which guarantees a genuine change). That is a driver flaw,
+not an app bug. Gates re-run green at close: `go vet` clean, core tests ok
+(133 top-level Test funcs), pytest **103 passed / 0 skipped** (the
+`tests/test_camera.py` setdefault-before-import harness bug is now FIXED —
+that was the 1 skipped line, not a camera failure), vitest 12/12, wails
+build 11,125,984 bytes. §9 camera line re-annotated; Phase 8 header and the
+plan's Step-7 Gate paragraph carry the closure note.
+
 ## Phase 9 — Codebase RAG tools (object-detection source search)
 
 ### Step 1 — `core/codebase.go` (load, embed, rank, context) ✅ DONE 2026-12-10
@@ -1714,16 +1736,19 @@ session resumes from a file: what exists, what is missing, where.*
   gates re-run green. **Phase 9 complete — all Go phases executed,
   committed. The Go migration is DONE.**
 
-**Final state (2026-12-11):** the Go migration is **DONE**. Phases 0–9 all
+**Final state (2026-12-12):** the Go migration is **DONE**. Phases 0–9 all
 executed and committed; every §9 acceptance-checklist line is ticked with an
-evidence note. Two recorded deferrals stand, both deliberate and documented:
-(1) the camera live check — no camera reachable from this box (HTTP 000 /
-curl exit 6–7 against 192.168.2.224); re-run from a network that can reach
-it, no code change needed; (2) the window-close/zombie-goroutine clause —
-mechanism implemented (`app.go:65–73`, `llm.go:262`), not headlessly
-pinned, noted inline on the §9 line. There is nothing left to resume on the
-Go track; this report is the comparison baseline for the Rust migration
-(`rust_migration_report.md`).
+evidence note. One recorded deferral stands, deliberate and documented:
+the window-close/zombie-goroutine clause — mechanism implemented
+(`app.go:65–73`, `llm.go:262`), not headlessly pinned, noted inline on the
+§9 line. The camera live check — deferred 2026-12-10 while the camera was
+unreachable — was CLOSED 2026-12-12: the state-independent driver
+`cmd/live_camera/main.go` ran green end-to-end against 192.168.2.224
+(approve moved a real value, revert restored it, reject left 82 lines
+identical, exit 0); evidence in `tests/live_camera_transcript_go.md`. There
+is nothing left to resume on the Go track; this report is the comparison
+baseline for the Rust migration (`rust_migration_report.md`) and for the
+culminating `MIGRATION_REPORT.md`.
 
 Reference facts for Step 2, read not remembered: the real index holds
 **2474 chunks / 96 files / 1024-d vectors** (`db/object_detection/code_index.json`,
@@ -1733,11 +1758,11 @@ correction noted in the Phase 9 Step 1 gate paragraph); embeddings via
 `qwen3-embedding:0.6b`; Go reads the static JSON artifact dual-path
 (`{db}/{collection}/code_index.json` then `{db}/code_index.json`), no
 SQLite/HNSW/Chroma; `scripts/build_code_db.py` stays Python-only,
-deliberately not ported. Phase 8 is COMPLETE (live camera check stands as a
-recorded deferral — re-run it from a network that can reach 192.168.2.224
-whenever one is available; no code change needed). Phase 9 Step 2 baseline
-fact: the live A/B stage-2 block is now **8999 bytes** on both halves (the
-November transcript's 8343 predates an out-of-git asset snapshot change);
-the A/B query of record is `"how are object detection events queued and
-processed by the worker"`, extracted from `tests/live_codebase_ab.py` by
+deliberately not ported. Phase 8 is COMPLETE; its live camera check was
+deferred 2026-12-10 (camera unreachable) and CLOSED 2026-12-12 with the
+green live run described in the Step-7 UPDATE block above. Phase 9 Step 2
+baseline fact: the live A/B stage-2 block is now **8999 bytes** on both
+halves (the November transcript's 8343 predates an out-of-git asset snapshot
+change); the A/B query of record is `"how are object detection events queued
+and processed by the worker"`, extracted from `tests/live_codebase_ab.py` by
 `tests/run_codebase_ab_go.sh`.

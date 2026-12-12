@@ -801,7 +801,7 @@ documented deviation, everything else green)
     README this step; DE line deviation documented in
     `go_migration_report.md` Phase 7)
 
-### Phase 8 — Camera settings & approval gate (✅ 2026-12-10 — live camera check recorded deferred: camera unreachable from this box, HTTP 000 / curl exit 6–7; Step-6 httptest suite is the exit criterion per the fallback clause)
+### Phase 8 — Camera settings & approval gate (✅ 2026-12-10 via the fallback clause — live camera check recorded deferred while the camera was unreachable; CLOSED 2026-12-12: camera reachable, live check green end-to-end, evidence in `tests/live_camera_transcript_go.md`)
 
 > **Added 2026-11-02 to match the Rust plan:** the Python codebase gained
 > INSTAR camera REST-API control (`src/instar_wiki_agent/commands.py`,
@@ -1207,6 +1207,20 @@ is recorded as deferred with the reason"), the Step-6 `httptest` invariant
 suite is the exit criterion and Phase 8 closes on it. The live check can be
 re-run from a network that can reach the camera without any code change.
 
+**UPDATE 2026-12-12 — deferral closed: live check run and green.** The camera
+came back onto this network segment. New driver
+`src/instar-wiki-agent-go/cmd/live_camera/main.go` (state-independent by
+design — it moves a value through the real approval gate, verifies the move by
+read-back, restores the original value, then rejects a fresh plan and verifies
+the camera did not move; exit 5 on any net-zero outcome, so the Rust
+`live_camera_flow.rs` false-positive trap cannot recur). Run against
+`http://192.168.2.224/` (admin), LLM `qwen3.8:latest`: **exit 0,
+`LIVE_CHECK_OK`** — approve moved `enable[1]` 1→0 (1 value genuinely moved vs
+BEFORE), driver-built revert restored 0 differing lines, reject left all 82
+state lines identical. Evidence: `tests/live_camera_transcript_go.md`. Camera
+left exactly as found. This closes the camera deferral recorded above; no code
+change was needed beyond the driver.
+
 §9 checklist ticks: the three unambiguously-Phase-8 lines are ticked (camera
 writes only via approval flow; reject/wrong-id/expired never write;
 ApprovalPanel). Two compound lines deliberately left unticked: the
@@ -1493,8 +1507,10 @@ The Go/Wails app is "done" when, with Ollama running:
       camera shows **zero** `set*` requests before an Approve and exactly
       **one** merged full-field write after; the write is read back and
       verified. (Step 6/7: `core/invariants_test.go` — 5 `TestInvariant*`
-      proofs, wire-order merged write byte-pinned; live camera check deferred,
-      host unreachable — HTTP 000 / curl exit 7.)
+      proofs, wire-order merged write byte-pinned; live camera check CLOSED
+      2026-12-12 against `http://192.168.2.224/` — approve moved a real
+      value, revert restored it, reject left 82 lines identical, exit 0;
+      `tests/live_camera_transcript_go.md`.)
 - [x] Rejecting, approving a wrong `plan_id`, or letting a plan expire never
       writes; the failure is surfaced in the final answer. (Step 6: reject
       flow = 1 read 0 writes; wrong-plan-id → executing cue + terminal
